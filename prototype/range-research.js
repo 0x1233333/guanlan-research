@@ -1,0 +1,10 @@
+export function rangeResearchContext({asset,timeframe,bars,sourceData,anchors,drawingId,comparisons=[]}){
+ const times=(anchors||[]).map(a=>a.time);if(times.length!==2||!times.every(Number.isFinite))throw Error('请选择完整时间区间');
+ const from=Math.min(...times)/1000,to=Math.max(...times)/1000,selected=(bars||[]).filter(b=>b.time>=from&&b.time<=to);
+ if(selected.length<2)throw Error('选区至少需要两根已加载的真实 K 线');
+ const summarize=rows=>({count:rows.length,from:rows[0]?.time,to:rows.at(-1)?.time,open:rows[0]?.open,close:rows.at(-1)?.close,high:Math.max(...rows.map(b=>b.high)),low:Math.min(...rows.map(b=>b.low)),changePercent:rows[0]?.open?(rows.at(-1).close/rows[0].open-1)*100:null});
+ // Bound requests without silently dropping the earlier half of a selected range.
+ const bounded=rows=>{if(rows.length<=800)return {bars:rows,aggregation:'原始 K 线'};const size=Math.ceil(rows.length/800),out=[];for(let i=0;i<rows.length;i+=size){const b=rows.slice(i,i+size);out.push({time:b[0].time,endTime:b.at(-1).time,open:b[0].open,close:b.at(-1).close,high:Math.max(...b.map(x=>x.high)),low:Math.min(...b.map(x=>x.low)),volume:b.every(x=>Number.isFinite(x.volume))?b.reduce((s,x)=>s+x.volume,0):null});}return {bars:out,aggregation:`每 ${size} 根相邻真实柱合并；完整区间统计基于全部 ${rows.length} 根`};};
+ const items=[{asset,bars:selected,sourceData},...comparisons.map(x=>({...x,bars:x.bars.filter(b=>b.time>=from&&b.time<=to)}))];
+ return structuredClone({kind:'chart-range',drawingId,selection:{from,to,timeframe,symbol:asset.symbol,loadedFrom:bars[0].time,loadedTo:bars.at(-1).time,partial:from<bars[0].time||to>bars.at(-1).time},capturedAt:new Date().toISOString(),observations:items.map(x=>({symbol:x.asset.symbol,timeframe,source:x.sourceData?.source,delay:x.sourceData?.delay,stats:x.bars.length?summarize(x.bars):null,...bounded(x.bars)})),sources:items.map(x=>({label:x.sourceData?.source?.name||'未知',symbol:x.asset.symbol,timeframe,from,to})),rules:'只分析所选区间的已加载真实 OHLCV；不使用区间之后的行情解释当时信号。区分事实与推测，不编造新闻或成交量。叠加线缩放仅用于显示，分析数据均为各品种原始价格。'});
+}

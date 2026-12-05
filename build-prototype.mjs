@@ -13,9 +13,10 @@ await build({stdin:{contents:`import * as core from '@luxalgo/vela'; import * as
 import {registerExtraDrawingTools,EXTRA_TOOL_CATALOG} from './prototype/vela-extra-tools.js';
 import {registerContentTools,installContentTools,CONTENT_TOOL_CATALOG} from './prototype/vela-content-tools.js';
 import {registerAnalysisTools,installAnalysisData,ANALYSIS_TOOL_CATALOG} from './prototype/vela-analysis-tools.js';
+import {registerRangeAI,RANGE_AI_CATALOG} from './prototype/vela-range-ai.js';
 import {registerAlertTool,ALERT_TOOL_CATALOG} from './prototype/vela-alert-tool.js';
-globalThis.Vela={...core,...plugin,...workspace}; registerExtraDrawingTools();registerContentTools();registerAnalysisTools();registerAlertTool();
-globalThis.VelaExtras={catalog:[...EXTRA_TOOL_CATALOG,...CONTENT_TOOL_CATALOG,...ANALYSIS_TOOL_CATALOG,...ALERT_TOOL_CATALOG],remaining:[]};
+globalThis.Vela={...core,...plugin,...workspace}; registerExtraDrawingTools();registerContentTools();registerAnalysisTools();registerAlertTool();registerRangeAI();
+globalThis.VelaExtras={catalog:[...EXTRA_TOOL_CATALOG,...CONTENT_TOOL_CATALOG,...ANALYSIS_TOOL_CATALOG,...ALERT_TOOL_CATALOG,...RANGE_AI_CATALOG],remaining:[]};
 globalThis.VelaContent={installContentTools};globalThis.VelaAnalysis={installAnalysisData};`,resolveDir:root,loader:'js'},bundle:true,minify:true,format:'iife',target:'es2022',outfile:path.join(source,'vendor/vela.global.min.js'),legalComments:'inline'});
 const locale = await readFile(path.join(vela,'dist/locales/zh-Hans.js'),'utf8');
 await writeFile(path.join(source,'vendor/vela-zh-cn.js'),`(() => {\n${locale.replace(/export \{ zh_Hans_default2 as default \};/, 'globalThis.Vela.registerLocale(zhHans);')}\n})();`);

@@ -97,7 +97,7 @@ test('live Vela provider routes symbols case-insensitively, uses milliseconds an
   assert.equal(window.length, 4); assert.equal(surface.workspace.options.data[0].time, bars[0].time * 1000);
   assert.equal(surface.comparisonHandles[0].inputValues().symbol, 'live:gold');
   assert.equal(surface.maHandle.nativeType, 'sma'); assert.equal(surface.maHandle.inputValues().length, 20);
-  assert.equal(surface.chart.renderer.get('scaleMode'), 'percent'); surface.destroy();
+  assert.equal(surface.chart.renderer.get('scaleMode'), 'price'); surface.destroy();
 });
 
 test('legacy drawings migrate once; native documents keep groups and advanced properties', async () => {
@@ -169,38 +169,38 @@ function threeMarkets(){return [
   {asset:{id:'btc',symbol:'BTCUSDT',color:'#ff9933'},bars:calendarBars(Array.from({length:20},(_,i)=>i+20.25),80000)},
 ];}
 
-test('three markets with different starts and session offsets default to their common calendar window',async()=>{
+test('overlays preserve the full base candle window and actual session offsets',async()=>{
   const comparisons=threeMarkets(),before=JSON.stringify(comparisons),{surface}=make({comparisons});await surface.ready();
-  assert.deepEqual(surface.chart.getVisibleRange(),{from:calendarTime(21),to:calendarTime(38)});
+  assert.deepEqual(surface.chart.getVisibleRange(),{from:calendarTime(0),to:calendarTime(39)});
   const status=surface.getComparisonStatus();assert.equal(status.comparable,true);
   assert.deepEqual(status.commonRange,{from:calendarTime(20.25),to:calendarTime(38.5)});
-  assert.deepEqual(status.bases.map(item=>[item.assetId,item.time,item.count]),[['spx',calendarTime(21),18],['gold',calendarTime(21.5),15],['btc',calendarTime(21.25),17]]);
-  assert.equal(status.bases[1].price,comparisons[0].bars.find(bar=>bar.time===calendarTime(21.5)/1000).close);
+  assert.deepEqual(status.bases.map(item=>[item.assetId,item.time,item.count]),[['spx',calendarTime(0),40],['gold',calendarTime(10.5),27],['btc',calendarTime(20.25),19]]);
+  assert.equal(status.bases[1].price,comparisons[0].bars.find(bar=>bar.time===calendarTime(10.5)/1000).close);
   assert.equal(JSON.stringify(comparisons),before,'session gaps must not be filled or mutate source arrays');
   assert.ok(surface.comparisonHandles.every(handle=>handle.nativeType==='host-calendar-compare'));
   surface.destroy();
 });
 
-test('ALL and requested bar ranges clamp to shared coverage; uncovered selections explicitly disable comparison',async()=>{
+test('ALL keeps the complete base history; overlays without observations stay unavailable',async()=>{
   const {surface}=make({comparisons:threeMarkets()});await surface.ready();
-  surface.setVisibleBars('all');assert.deepEqual(surface.chart.getVisibleRange(),{from:calendarTime(21),to:calendarTime(38)});
-  assert.equal(surface.getComparisonStatus().clipped,true);
-  surface.setVisibleBars(10);assert.deepEqual(surface.chart.getVisibleRange(),{from:calendarTime(30),to:calendarTime(38)});
+  surface.setVisibleBars('all');assert.deepEqual(surface.chart.getVisibleRange(),{from:calendarTime(0),to:calendarTime(39)});
+  assert.equal(surface.getComparisonStatus().clipped,false);
+  surface.setVisibleBars(10);assert.deepEqual(surface.chart.getVisibleRange(),{from:calendarTime(30),to:calendarTime(39)});
   assert.equal(surface.getComparisonStatus().bases[1].time,calendarTime(30.5));
   surface.setVisibleBars(1);assert.equal(surface.getComparisonStatus().comparable,false);
-  assert.equal(surface.getComparisonStatus().reason,'requested-range-unavailable');assert.equal(surface.chart.renderer.get('scaleMode'),'price');
+  assert.equal(surface.getComparisonStatus().reason,'outside-common-range');assert.equal(surface.chart.renderer.get('scaleMode'),'price');
   surface.setVisibleBars('all');assert.equal(surface.getComparisonStatus().comparable,true);
   surface.destroy();
 });
 
-test('regular data refresh preserves user viewport while a newly added comparison reframes it',async()=>{
+test('regular data refresh preserves user viewport and adding comparisons preserves the same view',async()=>{
   const comparisons=threeMarkets(),{surface,bars}=make({comparisons});await surface.ready();
   const userRange={from:calendarTime(26),to:calendarTime(33)};surface.chart.setVisibleRange(userRange);
   surface.update({bars:bars.map(bar=>({...bar})),comparisons:clone(comparisons)});await surface.ready();
   assert.deepEqual(surface.chart.getVisibleRange(),userRange,'30-second refresh must not reset zoom/pan');
   const added={asset:{id:'dxy',symbol:'DXY'},bars:calendarBars([30.75,31.75,32.75,33.75,34.75,35.75,36.75,37.75],90)};
   surface.update({comparisons:[...comparisons,added]});await surface.ready();
-  assert.deepEqual(surface.chart.getVisibleRange(),{from:calendarTime(31),to:calendarTime(37)});
+  assert.deepEqual(surface.chart.getVisibleRange(),userRange);
   surface.destroy();
 });
 
@@ -213,15 +213,15 @@ test('empty or disjoint histories never render a misleading percentage compariso
   surface.chart.setVisibleRange({from:calendarTime(1),to:calendarTime(10)});
   assert.equal(surface.getComparisonStatus().reason,'outside-common-range');assert.equal(surface.chart.renderer.get('scaleMode'),'price');
   surface.chart.setVisibleRange({from:calendarTime(26),to:calendarTime(33)});
-  assert.equal(surface.getComparisonStatus().comparable,true);assert.equal(surface.chart.renderer.get('scaleMode'),'percent');
+  assert.equal(surface.getComparisonStatus().comparable,true);assert.equal(surface.chart.renderer.get('scaleMode'),'price');
   surface.destroy();
 });
 
 test('native calendar comparison keeps independent actual times and rebases after viewport changes',async()=>{
-  const comparisons=threeMarkets(),{surface}=make({comparisons});await surface.ready();
+  const comparisons=threeMarkets(),{surface}=make({comparisons});await surface.ready();surface.chart.setVisibleRange({from:calendarTime(21),to:calendarTime(38)});
   let output,payload;const indicator=createCalendarComparisonIndicator();
   indicator.start({data:surface.chart.data,bars:()=>surface.bars,emit:value=>output=value,pushData:value=>payload=value,setStatus(){}},{symbol:'live:gold',color:'#ffd700'});
-  assert.equal(output.percentBaseline,'own');assert.equal(output.series[0].display.pane,false);
+  assert.equal(output.percentBaseline,undefined);assert.equal(output.series[0].display.pane,false);
   assert.equal(output.series[0].display.dataWindow,false,'internal autoscale anchors must not be presented as market prices');
   const expected=comparisons[0].bars.filter(bar=>bar.time*1000>=calendarTime(21)&&bar.time*1000<=calendarTime(38));
   assert.deepEqual(payload.points.map(point=>point.time),expected.map(bar=>bar.time*1000));
@@ -234,7 +234,7 @@ test('native calendar comparison keeps independent actual times and rebases afte
 });
 
 test('public renderer layer plots source timestamps and leaves session gaps unconnected',async()=>{
-  const {surface}=make({comparisons:threeMarkets()});await surface.ready();let payload;
+  const {surface}=make({comparisons:threeMarkets()});await surface.ready();surface.chart.setVisibleRange({from:calendarTime(21),to:calendarTime(38)});let payload;
   const indicator=createCalendarComparisonIndicator();indicator.start({data:surface.chart.data,bars:()=>surface.bars,emit(){},pushData:value=>payload=value,setStatus(){}},{symbol:'live:gold',color:'#ffd700'});
   const moves=[],lines=[],dots=[],mappedTimes=[];
   const ctx={setTransform(){},clearRect(){},save(){},restore(){},beginPath(){},rect(){},clip(){},stroke(){},fill(){},moveTo:(x,y)=>moves.push([x,y]),lineTo:(x,y)=>lines.push([x,y]),arc:(x,y)=>dots.push([x,y])};
@@ -264,7 +264,7 @@ test('compressed primary-market holidays and non-increasing X coordinates never 
   layer.destroy();
 });
 
-test('old forward-filled native comparisons migrate on restore and unsafe saved ranges are clamped',async()=>{
+test('old forward-filled native comparisons migrate on restore and saved base ranges are retained',async()=>{
   const comparisons=threeMarkets(),{surface}=make({comparisons});await surface.ready();const saved=surface.getNativeState();
   saved.workspace.charts[0].indicators.natives=saved.workspace.charts[0].indicators.natives.map(item=>({...item,type:'compare'}));
   saved.workspace.charts[0].indicators.natives.push({type:'rsi',inputs:{length:9}});saved.visibleRange={from:calendarTime(0),to:calendarTime(39)};
@@ -272,7 +272,7 @@ test('old forward-filled native comparisons migrate on restore and unsafe saved 
   assert.equal(second.chart.indicators().filter(handle=>handle.nativeType==='compare').length,0);
   assert.equal(second.chart.indicators().filter(handle=>handle.nativeType==='host-calendar-compare').length,2);
   assert.equal(second.chart.indicators().filter(handle=>handle.nativeType==='rsi').length,1);
-  assert.deepEqual(second.chart.getVisibleRange(),{from:calendarTime(21),to:calendarTime(38)});
+  assert.deepEqual(second.chart.getVisibleRange(),saved.visibleRange);
   surface.destroy();second.destroy();
 });
 

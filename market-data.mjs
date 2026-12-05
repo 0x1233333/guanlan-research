@@ -1,3 +1,4 @@
+import {assetFromId} from './prototype/market-symbols.js';
 import { ASSETS, SOURCES, TIMEFRAMES, catalog } from './market-data/catalog.mjs';
 import { MarketError, validateBars, quoteFromBars, nowSeconds } from './market-data/common.mjs';
 import { fetchTradingView } from './market-data/tradingview.mjs';
@@ -25,12 +26,14 @@ export async function getMarketCatalog(){
   return {...base,assets,customError,sources:[...base.sources,...custom.map(s=>({id:s.id,name:s.name,custom:true,note:'已验证标准接口；实际数据口径由配置者确认',url:s.baseURL+s.path}))]};
 }
 export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='auto',allowProxy=false,from,to}={}) {
-  let selected=ASSETS.find(a=>a.id===asset);limit=Number(limit);let custom=[];
+  let selected=(ASSETS.find(a=>a.id===asset)||assetFromId(asset));limit=Number(limit);let custom=[];
   const customID=typeof source==='string'&&/^custom_[a-f0-9]{16}$/.test(source);
   if(customID||!selected||source==='auto'){
     try{custom=await customSources.enabled();}catch(error){if(customID||!selected)throw error;}
     if(!selected){const item=custom.flatMap(s=>s.mappings).find(m=>m.assetId===asset&&m.asset);if(item)selected={...item.asset,sources:[]};}
   }
+  for(const v of [from,to])if(v!==undefined&&(!Number.isFinite(Number(v))||Number(v)<0))throw new MarketError('INVALID_RANGE','时间范围必须是有效 Unix 秒',400);
+  from=from===undefined?undefined:Number(from);to=to===undefined?undefined:Number(to);if(from!==undefined&&to!==undefined&&from>=to)throw new MarketError('INVALID_RANGE','起点必须早于终点',400);
   if(!selected)throw new MarketError('INVALID_ASSET','不支持的行情品种',400);
   if(!TIMEFRAMES.includes(timeframe))throw new MarketError('INVALID_TIMEFRAME','不支持该周期，仅支持 1m/5m/15m/30m/1h/4h/1d/1w',400);
   if(!SOURCES.includes(source)&&!customID)throw new MarketError('INVALID_SOURCE','不支持的数据源',400);
@@ -48,8 +51,8 @@ export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='au
     const attempts=[];
     for(const mapping of choices){
       try{
-        const raw=await (mapping.custom?customSources.fetchBars(mapping.id,{asset,timeframe,limit,from,to}):providers[mapping.id]({mapping,timeframe,limit})),validated=validateBars(raw.bars);
-        let bars=validated.bars.slice(-limit);if(!bars.length)throw new MarketError('EMPTY_DATA','数据源没有返回完整的 OHLC K 线');
+        const raw=await (mapping.custom?customSources.fetchBars(mapping.id,{asset,timeframe,limit,from,to}):providers[mapping.id]({mapping,timeframe,limit,from,to})),validated=validateBars(raw.bars);
+        let bars=validated.bars.filter(b=>(from===undefined||b.time>=from)&&(to===undefined||b.time<to)).slice(-limit);if(!bars.length)throw new MarketError('EMPTY_DATA','数据源没有返回完整的 OHLC K 线');
         const warnings=[...(raw.warnings||[])];
         // Index sources often use zero as a missing-volume sentinel. Keep absence explicit.
         if(['spx','hsi','sh','dxy'].includes(asset)&&bars.every(b=>b.volume===0||b.volume===null)){bars=bars.map(b=>({...b,volume:null}));warnings.push('此指数源没有可用成交量；volume=null，未造数或使用零代替。');}
@@ -68,7 +71,7 @@ export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='au
         if(generation===cacheGeneration){cache.set(key,{savedAt:Date.now(),value});if(cache.size>256)cache.delete(cache.keys().next().value);}return value;
       }catch(error){attempts.push({source:mapping.id,symbol:mapping.symbol,code:error.code||'SOURCE_ERROR',message:error.message});}
     }
-    const error=new MarketError('ALL_SOURCES_FAILED','所选真实行情源均未返回可用数据；未使用模拟数据');error.attempts=attempts;throw error;
+    const error=new MarketError('ALL_SOURCES_FAILED',`所选真实行情源未返回可用数据${attempts.at(-1)?.message?'：'+attempts.at(-1).message:''}`);error.attempts=attempts;throw error;
   });
   pending.set(key,work);try{return structuredClone(await work);}finally{pending.delete(key);}
 }

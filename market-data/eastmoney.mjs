@@ -58,10 +58,10 @@ export function aggregateChinaTradingDay(bars){
   }
   return {bars:[...groups.values()].map(g=>g.bar),partialBuckets:[...groups.values()].filter(g=>g.observations<4).length};
 }
-export async function fetchEastmoney({mapping,timeframe,limit}){
+export async function fetchEastmoney({mapping,timeframe,limit,from,to}){
   if(mapping.symbol!=='1.000300')throw new MarketError('SOURCE_UNSUPPORTED','Eastmoney 当前只适配沪深 300 指数',400);
   const requestLimit=timeframe==='4h'?Math.min(4000,limit*4+3):limit;
-  const query=new URLSearchParams({secid:mapping.symbol,klt:KLT[timeframe],fqt:'0',lmt:String(requestLimit),end:'20500101',fields1:'f1,f2,f3,f4,f5,f6',fields2:'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61'});
+  const query=new URLSearchParams({secid:mapping.symbol,klt:KLT[timeframe],fqt:'0',lmt:String(requestLimit),end:to===undefined?'20500101':new Date(to*1000+8*3600000).toISOString().slice(0,19).replace(/[-T:]/g,''),fields1:'f1,f2,f3,f4,f5,f6',fields2:'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61'});
   const qquery=new URLSearchParams({secid:mapping.symbol,fields:'f43,f57,f58,f60,f86,f169,f170',fltt:'2',invt:'2'});
   const [history,quoteResult]=await Promise.all([
     fetchJSON(`${KLINE}?${query}`,{headers}),
@@ -84,7 +84,7 @@ export async function fetchEastmoney({mapping,timeframe,limit}){
   if(q?.f57==='000300'&&price!==null&&time!==null&&time>0)quote={price,change:finite(q.f169),changePercent:finite(q.f170),time:Math.floor(time),timeMeaning:'source_update',basis:'Eastmoney 报价 f43/f169/f170；f86 为源更新时间，非逐笔成交时间'};
   else warnings.push('Eastmoney 报价接口没有可验证的价格与源时间；使用最后一根真实 K 线及柱开盘时间，不虚构当前报价。');
   if(quoteResult.delayed)warnings.push('Eastmoney 将报价请求重定向至其 push2delay 延迟行情域；没有提供确切延迟秒数。');
-  return {bars,quote,warnings,url:'https://quote.eastmoney.com/zs000300.html',instrument:'沪深 300 指数 · Eastmoney',
+  return {rangeRequestSupported:timeframe!=='1m',bars,quote,warnings,url:'https://quote.eastmoney.com/zs000300.html',instrument:'沪深 300 指数 · Eastmoney',
     delay:{status:quoteResult.delayed?'delayed':'unknown',seconds:null,label:quoteResult.delayed?'Eastmoney · 报价经延迟行情域（秒数未知）':'Eastmoney · 来源未声明具体延迟'},
     limits:{maxBars:1000,history:timeframe==='1m'?'最近一个交易日；实际以 coverage 为准':timeframe==='4h'?'请求最多 4000 根原生小时柱聚合；历史深度以实际 coverage 为准':'最近 limit 根；分钟/日周线历史深度由 Eastmoney 决定，暂不支持 from/to 分页',refreshSeconds:30},
     metadata:{timezone:'Asia/Shanghai',session:'09:30-11:30,13:00-15:00',sessionFormat:'hours',sessionDays:'1,2,3,4,5',sessionDaysConvention:'ISO weekday Monday=1',sessionCalendar:'交易日仍以供应商返回为准；未内置假日表',volumeKind:null,volumeUnit:'unknown',barTimeMeaning:'period_start',barTimePolicy:timeframe==='1w'?'week_monday_0930':timeframe==='1d'?'trading_day_0930':timeframe==='4h'?'first_observed_hour_in_trading_day':'vendor_period_end_minus_interval'},

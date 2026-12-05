@@ -1,3 +1,4 @@
+import {assetFromId} from './market-symbols.js';
 /** Market identities only. Prices and candles are supplied by the local market gateway. */
 export const ASSETS = [
   {id:'spx',symbol:'SPX',name:'标普 500',market:'美股指数',exchange:'S&P DJI',color:'#7b9cff',decimals:2,currency:'USD'},
@@ -21,7 +22,7 @@ export function applyMarketCatalog(catalog){
     const clean={id:a.id,symbol:a.symbol.slice(0,100),name:a.name.slice(0,100),market:String(a.market||'自定义市场').slice(0,100),exchange:String(a.exchange||'第三方').slice(0,100),color:/^#[0-9a-f]{6}$/i.test(a.color)?a.color:'#80a4e8',decimals:Number.isInteger(a.decimals)&&a.decimals>=0&&a.decimals<=12?a.decimals:2,currency:String(a.currency||'').slice(0,20),sources:a.sources,unavailable:false};
     if(old)Object.assign(old,clean);else ASSETS.push(clean);
   }
-  for(const a of ASSETS)if(!BUILTIN_IDS.has(a.id)&&!incoming.has(a.id))a.unavailable=true;
+  for(const a of ASSETS)if(!BUILTIN_IDS.has(a.id)&&!assetFromId(a.id)&&!incoming.has(a.id))a.unavailable=true;
   const sources=catalog.sources.filter(s=>s&&/^[-a-zA-Z0-9_]{1,128}$/.test(s.id)&&typeof s.name==='string').map(s=>({id:s.id,name:s.name.slice(0,100)}));
   MARKET_SOURCES.splice(0,MARKET_SOURCES.length,...sources);
   try{(typeof document!=='undefined'?globalThis.localStorage:null)?.setItem(CATALOG_STORAGE,JSON.stringify({assets:ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)).map(({price,change,quoteTime,...a})=>a),sources}));}catch{}
@@ -101,3 +102,20 @@ export async function fetchBars(asset,timeframe='1h',{source=preferredSource,lim
 }
 export function formatPrice(asset,value){const selected=typeof asset==='string'?ASSETS.find(a=>a.id===asset):asset;if(value==null||value===''||!Number.isFinite(Number(value)))return '—';return new Intl.NumberFormat('en-US',{minimumFractionDigits:selected?.decimals??2,maximumFractionDigits:selected?.decimals??2}).format(Number(value));}
 export function formatTime(time){return Number.isFinite(time)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(time*1000)):'—';}
+
+export function ensureAsset(id){const existing=ASSETS.find(a=>a.id===id);if(existing)return existing;const item=assetFromId(id);if(item){ASSETS.push(item);return item;}return null;}
+export async function loadOlderBars(asset,timeframe,{source='auto',limit=500}={}){
+ const key=marketKey(asset,timeframe,source),before=snapshots.get(key),generation=cacheGeneration;
+ if(!before?.bars?.length)throw Error('请先加载当前行情');
+ const older=await fetchBars(asset,timeframe,{source:before.source.id,limit,to:before.bars[0].time});
+ if(generation!==cacheGeneration)throw Error('行情配置已改变');
+ const current=snapshots.get(key);
+ if(!sameSeries(current?.source,older.source))throw Error('历史数据来源或口径已改变，未拼接');
+ const earlier=older.bars.filter(b=>b.time<current.bars[0].time);
+ if(!earlier.length)throw Error('此来源没有返回更早数据，可能已达历史权限上限');
+ const bars=normalizeBars([...earlier,...current.bars]);
+ if(bars.length>50000)throw Error('当前图表已达 50000 根上限，请切换更长周期');
+ const snapshot={...current,bars,coverage:{...current.coverage,from:bars[0].time,count:bars.length},historyAdded:earlier.length};snapshots.set(key,snapshot);
+ if(durableMarketStore)await durableMarketStore.write([{store:'market',key,value:{key,snapshot}}]);
+ return snapshot;
+}

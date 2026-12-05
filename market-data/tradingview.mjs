@@ -25,7 +25,7 @@ export function tradingViewFailure(message) {
 }
 /** A successful account result means a validated profile token was sent and this
  * exact series completed. It does not assert any other exchange entitlement. */
-export async function fetchTradingView({ mapping, timeframe, limit, session: suppliedSession, signal, socketFactory=(url,options)=>new WebSocket(url,options), timeoutMs=18000, settleMs=250 }) {
+export async function fetchTradingView({ mapping, timeframe, limit, from, to, session: suppliedSession, signal, socketFactory=(url,options)=>new WebSocket(url,options), timeoutMs=18000, settleMs=250 }) {
   const session=suppliedSession===undefined?await sessionProvider():suppliedSession;
   if(session?.authToken&&(!Number.isFinite(session.profileVerifiedAt)||session.profileVerifiedAt<=0||session.authToken.startsWith('unauthorized')))throw new MarketError('TV_SESSION_UNVERIFIED','账户令牌没有已核验的身份来源；未将其标为账户行情',401);
   if(session?.authToken&&Number.isFinite(session.expiresAt)&&session.expiresAt<=Date.now()){
@@ -35,7 +35,7 @@ export async function fetchTradingView({ mapping, timeframe, limit, session: sup
   const signals=[signal,session?.signal].filter(Boolean), requestSignal=signals.length?AbortSignal.any(signals):null;
   if(requestSignal?.aborted)throw new MarketError('TV_CANCELLED','TradingView 行情请求已取消',409);
   return new Promise((resolve,reject)=>{
-    let socket,buffer='',finished=false,completed=false,status='',symbolMeta=null,quoteValues={},settleTimer;
+    let socket,buffer='',finished=false,completed=false,status='',symbolMeta=null,quoteValues={},settleTimer, completions=0, pages=0, previousEarliest=Infinity;
     const collected=new Map(),suffix=randomBytes(7).toString('hex'),chart=`cs_${suffix}`,quote=`qs_${suffix}`;
     const timer=setTimeout(()=>fail(new MarketError('TV_TIMEOUT','TradingView 行情请求超时；无法据此判断订阅是否有效')),timeoutMs);
     const notify=result=>{if(authenticated&&!session.signal?.aborted)try{session.reportMarketResult?.({...result,symbol:mapping.symbol,timeframe,host,access:'account',checkedAt:Date.now()});}catch{}};
@@ -46,7 +46,7 @@ export async function fetchTradingView({ mapping, timeframe, limit, session: sup
       if(finished||!completed)return;
       if(requestSignal?.aborted){abort();return;}
       if(authenticated&&Number.isFinite(session.expiresAt)&&session.expiresAt<=Date.now()){fail(new MarketError('TV_SESSION_EXPIRED','TradingView 账户会话已过期，请重新登录',401));return;}
-      const bars=validateBars([...collected.values()]).bars;
+      const bars=validateBars([...collected.values()]).bars.filter(b=>(from===undefined||b.time>=from)&&(to===undefined||b.time<to)).slice(-limit);
       if(!bars.length){fail(new MarketError('TV_NO_DATA','TradingView 没有提供该标的或周期数据，可能需要交易所订阅'));return;}
       finished=true;clean();
       const price=finite(quoteValues.lp), time=finite(quoteValues.lp_time);
@@ -59,7 +59,7 @@ export async function fetchTradingView({ mapping, timeframe, limit, session: sup
       const volumeKind=symbolMeta?.volume_type==='tick'?'tick':['base','quote'].includes(symbolMeta?.volume_type)?'real':bars.every(b=>b.volume===null||b.volume===0)?'none':mapping.symbol.startsWith('NYMEX:')?'real':null;
       const delay=tvDelay(status),evidence={state:authenticated?'verified':'anonymous',host,access:authenticated?'account':'public',symbol:mapping.symbol,timeframe,checkedAt:Date.now(),profileVerifiedAt:authenticated?session.profileVerifiedAt||null:null,confirmation:'series_completed',upstreamStatus:status||'unknown',delay};
       notify({ok:true,...evidence});
-      resolve({bars,quote:q,delay,limits:{maxBars:1000,history:'单次请求最多 1000 根；实际历史深度与周期受 TradingView 及账户权限限制',refreshSeconds:30},warnings,url:`https://www.tradingview.com/symbols/${mapping.symbol.replace(':','-')}/`,instrument:symbolMeta?.description||mapping.instrument,access:authenticated?'account':'public',metadata:{timezone:symbolMeta?.timezone||null,session:symbolMeta?.session_display||symbolMeta?.session||null,sessionFormat:'tradingview',sessionDays:null,volumeKind,volumeType:symbolMeta?.volume_type||null,holidays:symbolMeta?.session_holidays||null,accountEvidence:evidence}});
+      resolve({rangeRequestSupported:true,bars,quote:q,delay,limits:{maxBars:1000,history:'单次请求最多 1000 根；实际历史深度与周期受 TradingView 及账户权限限制',refreshSeconds:30},warnings,url:`https://www.tradingview.com/symbols/${mapping.symbol.replace(':','-')}/`,instrument:symbolMeta?.description||mapping.instrument,access:authenticated?'account':'public',metadata:{timezone:symbolMeta?.timezone||null,session:symbolMeta?.session_display||symbolMeta?.session||null,sessionFormat:'tradingview',sessionDays:null,volumeKind,volumeType:symbolMeta?.volume_type||null,holidays:symbolMeta?.session_holidays||null,accountEvidence:evidence}});
     };
     const send=(m,p)=>socket.send(encodeTVMessage(m,p));
     requestSignal?.addEventListener('abort',abort,{once:true});
@@ -71,6 +71,7 @@ export async function fetchTradingView({ mapping, timeframe, limit, session: sup
       send('quote_create_session',[quote]);send('quote_set_fields',[quote,'lp','lp_time','ch','chp','short_name','type','exchange','currency_code']);send('quote_add_symbols',[quote,mapping.symbol]);
       send('chart_create_session',[chart,'']);send('resolve_symbol',[chart,'sds_sym_1','='+JSON.stringify({symbol:mapping.symbol,adjustment:'none',backadjustment:'default'})]);
       send('create_series',[chart,'sds_1','s1','sds_sym_1',{'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D','1w':'W'}[timeframe],limit,'']);
+      if(from!==undefined||to!==undefined){const end=to??Math.floor(Date.now()/1000),begin=from??Math.max(0,end-limit*({'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800}[timeframe])*5);send('modify_series',[chart,'sds_1','s1','sds_sym_1',{'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D','1w':'W'}[timeframe],`r,${Math.floor(begin)}:${Math.ceil(end)-1}`]);}
     });
     socket.on('message',raw=>{
       try{
@@ -87,7 +88,7 @@ export async function fetchTradingView({ mapping, timeframe, limit, session: sup
           if(message.m==='qsd'&&p?.[0]===quote&&p[1]?.s==='ok')quoteValues={...quoteValues,...p[1].v};
           if(message.m==='symbol_resolved'&&p?.[0]===chart)symbolMeta=p[2];
           if(['timescale_update','du'].includes(message.m)&&p?.[0]===chart){for(const row of p[1]?.sds_1?.s||[]){const v=row.v;if(Array.isArray(v)&&v.length>=5)collected.set(v[0],{time:v[0],open:v[1],high:v[2],low:v[3],close:v[4],volume:v[5]??null});}}
-          if(message.m==='series_completed'&&p?.[0]===chart&&p?.[1]==='sds_1'){completed=true;status=p[2];clearTimeout(settleTimer);settleTimer=setTimeout(finish,settleMs);}
+          if(message.m==='series_completed'&&p?.[0]===chart&&p?.[1]==='sds_1'){completions++;if(from!==undefined||to!==undefined){if(completions<2)continue;const rows=[...collected.values()],earliest=Math.min(...rows.map(b=>b.time)),available=rows.filter(b=>(from===undefined||b.time>=from)&&(to===undefined||b.time<to));if(available.length<limit&&earliest<previousEarliest&&pages++<15&&(from===undefined||earliest>from)){previousEarliest=earliest;send('request_more_data',[chart,'sds_1',1000]);continue;}}completed=true;status=p[2];clearTimeout(settleTimer);settleTimer=setTimeout(finish,settleMs);}
         }
       }catch(error){fail(error instanceof MarketError?error:new MarketError('TV_PROTOCOL','TradingView 返回无法解析的行情数据'));}
     });

@@ -37,15 +37,15 @@ export function createCalendarComparisonIndicator() {
       const provider=this.ctx.data.providerInstance('live'),status=provider?.comparisonState?.();
       const ticker=String(this.inputs.symbol||'').replace(/^live:/i,'').toLowerCase();
       const series=provider?.comparisonSeries?.(ticker),base=status?.bases.find(item=>String(item.assetId).toLowerCase()===ticker);
-      if(!status?.comparable||!series||!base){this.ctx.emit({series:[],priceLines:[]});this.ctx.pushData(null);return;}
+      if(!status?.comparable||!series||!base?.price||!base.count){this.ctx.emit({series:[],priceLines:[]});this.ctx.pushData(null);return;}
       const points=series.bars.filter(bar=>bar.time>=status.visibleRange.from&&bar.time<=status.visibleRange.to).map(bar=>({time:bar.time,value:100*bar.close/base.price}));
       const color=this.inputs.color||'#8b9cff',values=points.map(point=>point.value);
       // These invisible anchors only tell native autoscale the normalized extent.
       // They are not market observations, tooltips or rendered price lines.
-      this.ctx.emit({title:series.asset?.symbol||ticker,percentBaseline:'own',priceAxisLabel:false,
-        series:[{id:'comparison-basis',title:'归一基准',paneId:'',kind:'line',points:this.ctx.bars().map(bar=>({time:bar.time,value:100})),style:{color:'transparent',width:0},display:{pane:false,priceScale:false,legend:false,dataWindow:false}}],
-        priceLines:[Math.min(...values),Math.max(...values)].map((price,index)=>({id:`comparison-extent-${index}`,paneId:'',price,color:'transparent',width:0}))});
-      this.ctx.pushData({points,color,width:2,barMs:provider.comparisonBarMs(),reportBase:provider.comparisonReference,isEnabled:()=>provider.comparisonState().comparable&&provider.comparisonScale()==='percent'});
+      this.ctx.emit({title:series.asset?.symbol||ticker,priceAxisLabel:false,
+        series:[{id:'comparison-basis',title:'归一基准',paneId:'',kind:'line',points:this.ctx.bars().map(bar=>({time:bar.time,value:status.bases[0].price})),style:{color:'transparent',width:0},display:{pane:false,priceScale:false,legend:false,dataWindow:false}}],
+        priceLines:[Math.min(...values),Math.max(...values)].map((price,index)=>({id:`comparison-extent-${index}`,paneId:'',price:price*status.bases[0].price/100,color:'transparent',width:0}))});
+      this.ctx.pushData({points,color,width:2,barMs:provider.comparisonBarMs(),reportBase:provider.comparisonReference,isEnabled:()=>provider.comparisonState().comparable});
       this.ctx.setStatus('idle');
     },
   };
@@ -148,7 +148,7 @@ export class ChartSurface {
       nativeBackend: 'auto',
       animations: false,
       upColor: getChartTheme().upColor, downColor: getChartTheme().downColor,
-      priceStyle: this.options.mode === 'compare' ? 'line' : 'candles',
+      priceStyle: 'candles',
       volume: true,
       persist: false,
       providers: { live: () => provider },
@@ -209,7 +209,7 @@ export class ChartSurface {
         } else {
           this.workspace.active.history.silently(() => this.applyStudies());
           if (this.visibleBars !== null) this.setVisibleBars(this.visibleBars);
-          else if(this.options.comparisons.length)this.frameComparisons();
+
         }
         if (this.pendingDocument !== null) { const doc = this.pendingDocument; this.pendingDocument = null; this.setDrawings(doc); }
       } finally {
@@ -239,11 +239,11 @@ export class ChartSurface {
     const visibleRange=this.chart?.getVisibleRange()||commonRange;
     const bases=items.map(item=>{const visible=visibleRange?item.bars.filter(bar=>bar.time>=visibleRange.from&&bar.time<=visibleRange.to):[];const first=visible[0];return {assetId:item.asset?.id,symbol:item.asset?.symbol,time:first?.time??null,price:first?.close??null,count:visible.length,coverage:item.bars.length?{from:item.bars[0].time,to:item.bars.at(-1).time}:null};});
     const frame=this.comparisonFrame;if(frame&&JSON.stringify(frame.range)===JSON.stringify(visibleRange)&&bases[0])Object.assign(bases[0],{time:frame.time,price:frame.price});
-    let reason=!active?'not-active':!this.comparisonSupported?'comparison-renderer-unavailable':missing.length?'missing-history':!commonRange?'no-common-range':this.comparisonRangeError||(!visibleRange||visibleRange.from<commonRange.from||visibleRange.to>commonRange.to?'outside-common-range':bases.some(base=>!base.count)?'no-observations-in-view':bases.some(base=>!Number.isFinite(base.price)||base.price<=0)?'invalid-baseline':null);
+    let reason=!active?'not-active':!this.comparisonSupported?'comparison-renderer-unavailable':missing.length?'missing-history':!commonRange?'no-common-range':this.comparisonRangeError||(!visibleRange||visibleRange.to<commonRange.from||visibleRange.from>commonRange.to?'outside-common-range':bases.some(base=>!base.count)?'no-observations-in-view':bases.some(base=>!Number.isFinite(base.price)||base.price<=0)?'invalid-baseline':null);
     return {active,comparable:active&&!reason,reason,commonRange,visibleRange,bases,missing,clipped:Boolean(this.comparisonClipped),timeline:'primary-market-calendar',timeAxisNote:'主图交易时间轴；主图休市区间压缩，其它市场观测仅显示真实点',gapPolicy:'no-forward-fill'};
   }
   notifyComparison(){const status=this.getComparisonStatus(),key=JSON.stringify(status);if(key!==this.lastComparisonStatus){this.lastComparisonStatus=key;this.options.onComparisonChange?.(status);}return status;}
-  syncComparisonScale(){const status=this.getComparisonStatus();this.chart.renderer.set('scaleMode',status.active?(status.comparable?'percent':'price'):(this.options.mode==='compare'?'percent':'price'));return status;}
+  syncComparisonScale(){const status=this.getComparisonStatus();if(!this.chart.renderer.get('scaleMode'))this.chart.renderer.set('scaleMode','price');return status;}
   frameComparisons(requested){
     const status=this.getComparisonStatus();if(!status.active)return false;
     const common=status.commonRange;
@@ -268,7 +268,7 @@ export class ChartSurface {
     if (marketChanged || options.comparisons !== undefined) this.refreshSources();
     this.applyDrawingOptions(options);
     if (options.nativeToolbar !== undefined) this.setToolbarVisible(options.nativeToolbar);
-    if (options.mode !== undefined) this.chart.renderer.set('priceStyle', this.options.mode === 'compare' ? 'line' : 'candles');
+    if (options.mode !== undefined) this.chart.renderer.set('priceStyle', 'candles');
     if (marketChanged) {
       const identityChanged=options.asset&&this.symbol(options.asset)!==this.symbol(previous.asset)||options.timeframe!==undefined&&options.timeframe!==previous.timeframe;
       const range=this.chart.getVisibleRange(),hadData=previous.bars?.length>0;
@@ -277,12 +277,11 @@ export class ChartSurface {
       this.readyPromise=this.chart.setMarket({symbol:this.symbol(),timeframe:velaTimeframe(this.options.timeframe),data:this.bars}).then(()=>{
         if(this.destroyed||token!==this.loadToken)return;
         this.applyStudies();
-        if(this.options.comparisons.length&&(!this.comparisonHasFramed||comparisonsChanged||identityChanged))this.frameComparisons();
-        else if(!identityChanged&&hadData&&range)this.chart.setVisibleRange(range);
+        if(!identityChanged&&hadData&&range)this.chart.setVisibleRange(range);
         else this.setVisibleBars(this.visibleBars||'all');
         this.syncComparisonScale();this.notifyComparison();
       });
-    } else if(studiesChanged){this.applyStudies();if(this.options.comparisons.length&&(!this.comparisonHasFramed||comparisonsChanged))this.frameComparisons();this.syncComparisonScale();this.notifyComparison();}
+    } else if(studiesChanged){this.applyStudies();this.syncComparisonScale();this.notifyComparison();}
   }
 
   applyDrawingOptions(patch) {
@@ -408,9 +407,8 @@ export class ChartSurface {
       }
       const range = saved.visibleRange;
       if (range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.from < range.to) {
-        if(!this.options.comparisons.length)this.chart.setVisibleRange(range);
-        else if(!this.frameComparisons(range))this.frameComparisons();
-      } else if(this.options.comparisons.length)this.frameComparisons();
+        this.chart.setVisibleRange(range);
+      }
       this.applyTheme();this.syncComparisonScale();this.notifyComparison();
       this.options.magnetMode = this.chart.drawings.getSnapMode();
       this.options.keepDrawing = this.chart.drawings.getStayMode();
@@ -431,7 +429,6 @@ export class ChartSurface {
     if (!this.bars.length) return;
     const first=count==='all'?0:Math.max(0,this.bars.length-Math.round(Number(count)));
     const range={from:this.bars[first].time,to:this.bars.at(-1).time};
-    if(this.options.comparisons.length){this.frameComparisons(range);return;}
     if(count==='all')this.chart.setVisibleRangePreset('ALL');else this.chart.setVisibleRange(range);
   }
   resetView() { this.chart.renderer.set('autoScale', true); this.setVisibleBars(100); }
