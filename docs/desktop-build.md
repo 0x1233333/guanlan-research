@@ -1,4 +1,4 @@
-# 桌面版 0.5.0
+# 桌面版 0.6.0
 
 ## 安装与直接运行
 
@@ -6,9 +6,9 @@
 
 | 系统 | 安装版 | 直接运行版 |
 | --- | --- | --- |
-| macOS Apple Silicon（M 系列） | `Guanlan-0.5.0-mac-arm64.dmg` | `Guanlan-0.5.0-mac-arm64.zip` |
-| macOS Intel | `Guanlan-0.5.0-mac-x64.dmg` | `Guanlan-0.5.0-mac-x64.zip` |
-| Windows x64 | `Guanlan-0.5.0-windows-x64-Setup.exe` | `Guanlan-0.5.0-windows-x64-Portable.exe` 或 `Guanlan-0.5.0-win-x64.zip` |
+| macOS Apple Silicon（M 系列） | `Guanlan-0.6.0-mac-arm64.dmg` | `Guanlan-0.6.0-mac-arm64.zip` |
+| macOS Intel | `Guanlan-0.6.0-mac-x64.dmg` | `Guanlan-0.6.0-mac-x64.zip` |
+| Windows x64 | `Guanlan-0.6.0-windows-x64-Setup.exe` | `Guanlan-0.6.0-windows-x64-Portable.exe` 或 `Guanlan-0.6.0-win-x64.zip` |
 
 Mac 打开 DMG 后拖入 Applications；ZIP 解压后启动应用。Windows 安装版可以选择安装目录；免安装 EXE 双击启动，ZIP 须完整解压后启动 `Guanlan Research.exe`。程序已带 Chromium、Node 24.23.0 和 SQLite；使用者不需要安装 Node、npm 或 Python。联网获取行情不等于依赖用户的开发环境。
 
@@ -35,15 +35,15 @@ TV 二次验证使用应用内独立临时窗口，启动时自动显示并请�
 
 验证时间：2026-12-05（台北时间）。
 
-- macOS arm64：实际启动最终应用，绘制三点圆弧、保存笔记、启用本机同步；退出重开后圆弧与笔记仍在。自检验证四图初始化、真实 Binance K 线、SQLite 写入和重启恢复。
+- macOS arm64：0.6.0 最终应用自检验证四图初始化、真实 Binance K 线、SQLite 写入和重启恢复。前一版本另已手动绘制三点圆弧、保存笔记、启用本机同步，并确认退出重开后圆弧与笔记仍在。
 - macOS x64：在 Apple Silicon 上通过 Rosetta 实际启动最终 Intel 应用，完成四图初始化、真实行情及 SQLite 写入；尚未在物理 Intel Mac 上测试。
 - Windows 11 x64：在独立 Windows 机器构建并运行最终应用，两次启动确认 SQLite 恢复；实际运行免安装 EXE，以及静默安装、启动和卸载安装版。二者均初始化四图、取得真实 Binance K 线并写入 SQLite。
 - Windows 图表显示补测：实际截取启动后与 30 秒后的应用画面，四图均能显示，界面计时持续更新；未捕获 JavaScript 异常或渲染器崩溃。画面和日志摘要见 `windows-desktop-render.png`、`windows-desktop-render.json`。
 - 各平台干净资料目录的 TV 状态均为未登录。内置 HTTP 服务拒绝无桌面私有令牌的请求。
-- 309 项自动测试通过，JavaScript 语法检查通过。
+- 317 项自动测试通过，JavaScript 语法检查通过。
 - Mac DMG、Mac/Windows ZIP 和 Windows 安装/免安装包解包核对；应用核心文件一致，分发目录和包内不含当前 TV 身份、会话 Cookie、加密密钥或个人同步令牌。对照本机已知值时仅在内存读取，不将值写入报告。
 
-验收记录：`macos-desktop-smoke.json`、`macos-intel-rosetta-smoke.json`、`windows-desktop-smoke-1.json`、`windows-desktop-smoke-2.json`、`windows-portable.json`、`windows-installer.json`、`distribution-privacy-audit.json` 和 `desktop-archive-verification.json`。最终文件校验和位于 `dist/SHA256SUMS.txt`。
+本地验收记录（含设备环境，不随公开仓库分发）：`macos-desktop-smoke.json`、`macos-intel-rosetta-smoke.json`、`windows-desktop-smoke-1.json`、`windows-desktop-smoke-2.json`、`windows-portable.json`、`windows-installer.json`、`distribution-privacy-audit.json` 和 `desktop-archive-verification.json`。最终文件校验和位于 `dist/SHA256SUMS.txt`。
 
 测试边界：本轮未重新执行真人 TV 二次验证或 Windows 上的 AI 账户授权；旧服务的真实登录验收不能代替新桌面窗口的账户验收。Windows 验证为实际 Electron 画面、初始化和 API/持久化自检，未逐项手动操作全部绘图工具。Windows SSH 测试会话启动时出现 GPU 进程退出及 WebGL 上下文丢失日志，随后取得的四图画面正常；仍需交互会话下长期图表测试，不能据此承诺不存在显卡兼容问题。手机、平板及 Android 不在本轮桌面交付范围内。
 
