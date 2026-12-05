@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../prototype/tv-account.js',import.meta.url),'utf8').replace(/export (?=(?:async )?function)/g,'');
+const source=readFileSync(new URL('../prototype/tv-account.js',import.meta.url),'utf8').replace(/import \{mountTVVerification\} from '\.\/tv-verification.js';/, '').replace(/export (?=(?:async )?function)/g,'');
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 class TVElement extends EventTarget{
@@ -17,7 +17,7 @@ const connected={ok:true,connected:true,authenticated:true,sessionState:'authent
 function harness(initial=connected){
   const container=new TVElement(),calls=[],changes=[],timers=new Map();let id=0,attempts=0;
   const h={container,calls,changes,timers,account:{...initial},handler:null};
-  const context={AbortController,AbortSignal,Date,Promise,console,setTimeout(fn){const key=++id;timers.set(key,fn);return key;},clearTimeout(key){timers.delete(key);},
+  const context={mountTVVerification:(node)=>{h.remoteMounted=(h.remoteMounted||0)+1;return {destroy(){h.remoteDestroyed=(h.remoteDestroyed||0)+1;}};},AbortController,AbortSignal,Date,Promise,console,setTimeout(fn){const key=++id;timers.set(key,fn);return key;},clearTimeout(key){timers.delete(key);},
     fetch:async(url,options)=>{const action=url.split('/').at(-1),body=options.body?JSON.parse(options.body):undefined;const call={action,body,signal:options.signal};calls.push(call);
       const special=await h.handler?.(call);if(special)return special;
       let value;
@@ -42,34 +42,34 @@ test('temporarily unverified retained sessions can still logout and retry valida
 
 test('saved restored accounts show persistence without an invented eight-hour expiry',async()=>{
   const h=harness({...connected,restored:true});await tick();
-  assert.match(h.find('status').textContent,/已恢复本机会话/);assert.match(h.find('persistence').textContent,/已保存在本机/);
+  assert.match(h.find('status').textContent,/已恢复已保存会话/);assert.match(h.find('persistence').textContent,/已保存在服务所在设备/);
   assert.doesNotMatch(h.find('status').textContent,/截止|8 小时|八小时/);assert.doesNotMatch(h.container.innerHTML,/会话仅在本机服务内存|重启后需重新登录/);h.mounted.destroy();
 });
 
 test('successful authentication never masks an unsuccessful save',async()=>{
   const h=harness({...connected,persistence:{enabled:true,saved:false,error:'磁盘空间不足'}});await tick();
   assert.match(h.find('status').textContent,/身份已核验/);assert.match(h.find('persistence').textContent,/未保存.*磁盘空间不足/);
-  assert.doesNotMatch(h.find('persistence').textContent,/已保存在本机|自动恢复/);assert.equal(h.find('logout').hidden,false);assert.equal(h.find('verify').disabled,false);h.mounted.destroy();
+  assert.doesNotMatch(h.find('persistence').textContent,/已保存在服务所在设备|自动恢复/);assert.equal(h.find('logout').hidden,false);assert.equal(h.find('verify').disabled,false);h.mounted.destroy();
 });
 
 test('a disk-read failure without an in-memory session permits restore retry and local cleanup',async()=>{
-  const h=harness({ok:true,connected:false,authenticated:false,persistence:{enabled:true,saved:false,error:'无法读取本机会话'}});await tick();
+  const h=harness({ok:true,connected:false,authenticated:false,persistence:{enabled:true,saved:false,error:'无法读取已保存会话'}});await tick();
   assert.equal(h.find('restore').hidden,false);assert.equal(h.find('restore').disabled,false);assert.equal(h.find('logout').hidden,false);assert.equal(h.find('verify').disabled,true);
-  assert.match(h.find('persistence').textContent,/无法读取本机会话/);h.mounted.destroy();
+  assert.match(h.find('persistence').textContent,/无法读取已保存会话/);h.mounted.destroy();
 });
 
 test('restore retry uses the stored session endpoint without starting a browser login',async()=>{
   const h=harness({...connected,connected:false,authenticated:false,sessionState:'unverified'});await tick();
   h.handler=async({action})=>action==='restore'?response({...connected,restored:true}):undefined;
   await h.find('restore').onclick();assert.deepEqual(h.calls.find(c=>c.action==='restore').body,{});
-  assert(!h.calls.some(c=>['start','verify','complete'].includes(c.action)));assert.match(h.find('status').textContent,/已恢复本机会话/);assert.equal(h.find('verify').disabled,false);h.mounted.destroy();
+  assert(!h.calls.some(c=>['start','verify','complete'].includes(c.action)));assert.match(h.find('status').textContent,/已恢复已保存会话/);assert.equal(h.find('verify').disabled,false);h.mounted.destroy();
 });
 
 test('startup restoration polls status until finished and then stops polling',async()=>{
   const h=harness({...connected,connected:false,authenticated:false,restoring:true});await tick();
   assert.match(h.find('status').textContent,/正在恢复/);assert.equal(h.find('start').disabled,true);assert.equal(h.find('restore').disabled,true);assert.equal(h.find('logout').hidden,false);assert.equal(h.timers.size,1);
   h.account={...connected,restored:true};h.runTimer();await tick();
-  assert.match(h.find('status').textContent,/已恢复本机会话/);assert.equal(h.find('start').disabled,false);assert.equal(h.timers.size,0);h.mounted.destroy();
+  assert.match(h.find('status').textContent,/已恢复已保存会话/);assert.equal(h.find('start').disabled,false);assert.equal(h.timers.size,0);h.mounted.destroy();
 });
 
 test('logout during restore cannot be undone by a late successful restore response',async()=>{
@@ -80,8 +80,8 @@ test('logout during restore cannot be undone by a late successful restore respon
 });
 
 test('failed local cleanup remains visible and can be retried after identity logout',async()=>{
-  const h=harness();await tick();h.handler=async({action})=>action==='logout'?response({ok:true,connected:false,authenticated:false,sessionState:'disconnected',persistence:{enabled:true,saved:true,error:'清理本地会话失败'}}):undefined;
-  await h.find('logout').onclick();assert.equal(h.find('logout').hidden,false);assert.equal(h.find('logout').disabled,false);assert.match(h.find('persistence').textContent,/仍有会话存档.*清理本地会话失败/);assert.equal(h.find('verify').disabled,true);h.mounted.destroy();
+  const h=harness();await tick();h.handler=async({action})=>action==='logout'?response({ok:true,connected:false,authenticated:false,sessionState:'disconnected',persistence:{enabled:true,saved:true,error:'清理保存的会话失败'}}):undefined;
+  await h.find('logout').onclick();assert.equal(h.find('logout').hidden,false);assert.equal(h.find('logout').disabled,false);assert.match(h.find('persistence').textContent,/仍有会话存档.*清理保存的会话失败/);assert.equal(h.find('verify').disabled,true);h.mounted.destroy();
 });
 
 test('unmount cancels scheduled restoration status checks',async()=>{
@@ -148,4 +148,21 @@ test('a late focus response cannot overwrite a replacement login',async()=>{
 test('focus failure shows an error and re-enables only the existing focus action',async()=>{
   const h=harness({ok:true,connected:false});await tick();await h.find('start').onclick();h.handler=async({action})=>action==='complete'?response({ok:true,status:'verification_required'}):action==='focus'?{ok:false,json:async()=>({ok:false,error:{message:'请手动切换独立窗口'}})}:undefined;
   await h.find('submit').onclick();await h.find('focus').onclick();assert.equal(h.find('focus').disabled,false);assert.equal(h.find('focus').hidden,false);assert.equal(h.find('submit').hidden,true);assert.match(h.find('status').textContent,/手动切换/);assert.equal(h.calls.filter(c=>c.action==='start').length,1);h.mounted.destroy();
+});
+
+test('web verification mounts once, hides desktop focus and tears down on cancel',async()=>{
+  const h=harness({ok:true,connected:false});await tick();
+  h.handler=async({action,body})=>action==='complete'||action==='status'&&body?.attemptId?response({ok:true,status:'verification_required',verificationMode:'web'}):undefined;
+  await h.find('start').onclick();h.find('callback').value='tradingview://browser-auth/?token=test';await h.find('submit').onclick();
+  assert.equal(h.remoteMounted,1);assert.equal(h.find('focus').hidden,true);assert.equal(h.find('callback').value,'');
+  await h.runTimer();await tick();assert.equal(h.remoteMounted,1);await h.find('cancel').onclick();assert.equal(h.remoteDestroyed,1);h.mounted.destroy();
+});
+test('web verification closes when identity is verified and when settings unmount',async()=>{
+  for(const finish of ['connected','unmount']){
+    const h=harness({ok:true,connected:false});await tick();h.handler=async({action})=>action==='complete'?response({ok:true,status:'verification_required',verificationMode:'web'}):undefined;
+    await h.find('start').onclick();h.find('callback').value='tradingview://browser-auth/?token=test';await h.find('submit').onclick();assert.equal(h.remoteMounted,1);
+    if(finish==='connected'){h.handler=async({action,body})=>action==='status'&&body?.attemptId?response({...connected,status:'connected'}):undefined;await h.runTimer();await tick();}
+    else h.mounted.destroy();
+    assert.equal(h.remoteDestroyed,1);h.mounted.destroy();
+  }
 });

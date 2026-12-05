@@ -36,7 +36,7 @@ const server = http.createServer(async (req,res) => {
       if((origin&&origin!==`http://${req.headers.host}`)||req.headers['sec-fetch-site']==='cross-site'||['POST','PUT','PATCH'].includes(req.method)&&!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')){res.writeHead(403,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:false,error:{message:'仅接受本机工作台的 JSON 请求'}}));return;}
     }
     if(url.pathname==='/api/health'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({ok:true,app:'guanlan-research-terminal',version:4}));return;}
-    if(url.pathname.startsWith('/api/tradingview/auth/')){if(await tradingViewAuth.handle(req,res,url)){if(req.method==='POST')clearMarketCache();return;}}
+    if(url.pathname.startsWith('/api/tradingview/auth/')){if(await tradingViewAuth.handle(req,res,url))return;}
     if(await handleMarketRequest(req,res,url))return;
     if(await handleDataSourceRequest(req,res,url))return;
     if(await ai.handle(req,res,url))return;

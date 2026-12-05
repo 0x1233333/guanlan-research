@@ -80,3 +80,19 @@
 构建、语法检查及全部 **290 项测试通过**。其中 `tests/tradingview-session-store.test.mjs` 检查加密、文件权限和清除；`tests/tradingview-session-lifecycle.test.mjs` 包含真实临时目录的“登录保存 → 关闭 → 新实例恢复 → 退出清除 → 再创建实例不恢复”测试，以及离线、限流、403、明确失效、Cookie 轮换和并发边界。当前用户账户保持登录，未为了测试退出而清除其实际存档。
 
 参考源码只读位置：`TradingApps/sources/OpenChart/server/access/integration/tradingview.ts`、`server/data/providers/tradingview/`，以及 `TradingApps/repairs/openchart-tv2fa/`。没有执行旧补丁或读取其私人数据目录。
+
+## 个人服务器网页二次验证
+
+网页部署设置 `GUANLAN_TV_WEB_VERIFICATION=1`，并以 `TRADINGVIEW_BROWSER_PATH` 指定 Chromium。Debian 可安装 `chromium fonts-noto-cjk`。浏览器以服务账户运行，保留 Chromium 沙箱；无需图形桌面、VNC、公开调试端口或 `--no-sandbox`。桌面版未启用此变量时继续使用独立官方窗口。
+
+流程仍为：打开官方登录页 → 将官方回调链接粘贴到工作台 → 如需二次验证，在工作台内操作官方页面 → 后端重新核验账户 → 加密保存会话。初次官方登录和回调链接步骤没有被省略。网页验证期间可点击画面、使用键盘，或在辅助输入栏发送文字，再点击“确认”。辅助栏发送后立即清空；它只是向临时浏览器当前焦点输入文字，不模拟或代替官方认证判定。手机和平板可用按钮切换输入框、退格、滚动与确认。
+
+`POST /api/tradingview/auth/frame` 和 `input` 都要求个人网站已登录、本站 JSON 请求以及当前登录步骤的 `{attemptId,proof}`。`frame` 返回 JPEG、固定 480×640 视口和去除查询参数的官方页面地址；`input` 接受受限的 `text/key/click/wheel` 事件，不开放任意 CDP、脚本、地址导航、文件上传或剪贴板读取。截图仅在内存短暂缓存，并返回 `Cache-Control: no-store`；凭据和验证码不进入应用日志、磁盘存档或浏览器本地存储。用户输入经个人服务器转发至官方页面，HTTPS 保护传输。
+
+浏览器通过私有调试管道控制，使用独立临时目录。仅允许 TradingView 官方域及验证所需的指定验证码资源域；禁止下载，关闭额外页面。后台状态轮询沿用官方验证响应事件和身份复核，不以“验证码已发送”、页面跳转或 Cookie 改变作为登录成功证据。成功、取消、超时、退出及服务关闭均释放浏览器；关闭设置面板也会取消当前步骤。网络暂时中断时画面自动重试，旧步骤不能覆盖后来的登录。
+
+服务只有收到会话变更事件才清理行情缓存，画面刷新和输入请求不会使所有图表缓存失效。临时目录清理使用共享任务及重试，避免 Chrome 退出期间的并发删除和延迟写入竞态。
+
+验证范围：服务器按生产 systemd 权限实际启动沙箱 Chromium，加载官方页面并测试截图、点击、按键、滚动和关闭清理。无账户 Cookie 的探测会被 TradingView 重定向到首页，这只证明浏览器通道可用，不代表账户二次验证成功。账户最终验收仍需用户在有效登录步骤中亲自输入验证码。自动化界面测试覆盖 1440×900、390×844、768×1024 的 Chromium 视口；不能据此宣称 iOS Safari 或 Android 真机已验收。
+
+协议参考：[Page.captureScreenshot](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-captureScreenshot)、[Input](https://chromedevtools.github.io/devtools-protocol/tot/Input/)。

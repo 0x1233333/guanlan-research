@@ -178,6 +178,8 @@ svg{fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-
 
 .research-tabs{display:flex;gap:6px;padding:6px 12px;flex:none}.research-tabs button{padding:4px 9px;font-size:12px;border-radius:4px;color:var(--muted)}.research-tabs [aria-selected=true]{color:var(--mint);background:var(--mint-bg)}#ai-live-panel,#ai-statistics-panel{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto}#ai-live-panel{overflow:hidden}#ai-statistics-panel .ai-scroll{flex:1;min-height:0}
 .sync-conflict{border:1px solid var(--line,#33414c);padding:12px;margin-top:14px;border-radius:6px}.sync-versions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.sync-versions pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;font:12px/1.5 monospace}.sync-versions>div{min-width:0}#sync-settings-status{overflow-wrap:anywhere;font-size:12px;line-height:1.7}#sync-status{font:inherit;color:inherit;background:none;border:0;cursor:pointer}.note-editor{min-height:220px;resize:vertical;width:100%;box-sizing:border-box}@media(max-width:600px){.sync-versions{grid-template-columns:1fr}.settings-tabs{flex-wrap:wrap}}
+
+.tv-web-verification{display:grid;gap:10px;margin-top:16px;min-width:0}.tv-remote-screen{width:100%;max-width:480px;margin:0 auto;border:1px solid var(--line);background:#fff;overflow:hidden}.tv-remote-screen img{display:block;width:100%;height:auto;aspect-ratio:3/4;cursor:pointer;outline-offset:-3px}.tv-remote-screen img:focus{outline:3px solid var(--mint)}.tv-web-verification .settings-actions{justify-content:flex-start}.tv-web-verification button{min-height:36px}.tv-web-verification [data-tv-remote-url]{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -7350,6 +7352,128 @@ ${final.result.text}`, "ok");
     } };
   }
 
+  // prototype/tv-verification.js
+  function mountTVVerification(container, { request: request3, attempt, onError = () => {
+  } }) {
+    const controller = new AbortController();
+    let closed = false, timer = null, loading = false, ready = false, queue = Promise.resolve(), queued = 0;
+    const credentials = { attemptId: attempt.attemptId, proof: attempt.proof };
+    container.innerHTML = `<section class="tv-web-verification" aria-label="TradingView \u5B98\u65B9\u4E8C\u6B21\u9A8C\u8BC1">
+    <p class="settings-hint">\u4E0B\u65B9\u662F\u670D\u52A1\u5668\u4E34\u65F6\u6D4F\u89C8\u5668\u4E2D\u7684\u5B98\u65B9\u9875\u9762\u3002\u70B9\u51FB\u9875\u9762\u4E2D\u7684\u8F93\u5165\u6846\u540E\uFF0C\u53EF\u76F4\u63A5\u952E\u5165\uFF0C\u6216\u7528\u4E0B\u65B9\u8F93\u5165\u680F\u53D1\u9001\u9A8C\u8BC1\u7801\u3002\u9A8C\u8BC1\u5B8C\u6210\u540E\u81EA\u52A8\u5173\u95ED\u3002</p>
+    <p data-tv-remote-status role="status">\u6B63\u5728\u52A0\u8F7D\u5B98\u65B9\u9A8C\u8BC1\u9875\u9762\u2026</p>
+    <div class="tv-remote-screen"><img data-tv-remote-image tabindex="0" alt="TradingView \u5B98\u65B9\u9A8C\u8BC1\u9875\u9762\uFF0C\u53EF\u70B9\u51FB\u548C\u4F7F\u7528\u952E\u76D8\u64CD\u4F5C" draggable="false" width="480" height="640" /></div>
+    <p class="settings-hint" data-tv-remote-url></p>
+    <label>\u5411\u5F53\u524D\u9009\u4E2D\u7684\u5B98\u65B9\u8F93\u5165\u6846\u53D1\u9001\u6587\u5B57<input data-tv-remote-text type="password" autocomplete="one-time-code" aria-label="\u9A8C\u8BC1\u8F93\u5165" placeholder="\u9A8C\u8BC1\u7801\u6216\u9A8C\u8BC1\u9875\u9762\u8981\u6C42\u7684\u6587\u5B57" maxlength="2048" /></label>
+    <div class="settings-actions"><button class="secondary-button" data-tv-remote-send>\u53D1\u9001\u6587\u5B57</button><button class="secondary-button" data-tv-remote-tab>\u4E0B\u4E00\u8F93\u5165\u6846</button><button class="secondary-button" data-tv-remote-backspace>\u9000\u683C</button><button class="primary-button" data-tv-remote-enter>\u786E\u8BA4 \u21B5</button></div>
+    <div class="settings-actions"><button class="secondary-button" data-tv-remote-up>\u9875\u9762\u4E0A\u79FB</button><button class="secondary-button" data-tv-remote-down>\u9875\u9762\u4E0B\u79FB</button><button class="secondary-button" data-tv-remote-refresh>\u5237\u65B0\u753B\u9762</button></div>
+  </section>`;
+    const find = (name) => container.querySelector(`[data-tv-remote-${name}]`), img = find("image"), status = find("status"), input = find("text");
+    const active2 = () => !closed && container.isConnected;
+    async function refresh() {
+      if (!active2() || loading) return;
+      clearTimeout(timer);
+      loading = true;
+      try {
+        const { frame } = await request3("frame", credentials, controller.signal);
+        if (!active2()) return;
+        if (frame.mime !== "image/jpeg" || frame.width !== 480 || frame.height !== 640 || !/^[A-Za-z0-9+/=]+$/.test(frame.image)) throw Error("\u9A8C\u8BC1\u753B\u9762\u683C\u5F0F\u65E0\u6548");
+        img.src = `data:${frame.mime};base64,${frame.image}`;
+        ready = true;
+        status.textContent = "\u5DF2\u8FDE\u63A5\u5B98\u65B9\u9A8C\u8BC1\u9875\u9762";
+        find("url").textContent = frame.pageUrl;
+      } catch (error) {
+        if (active2()) {
+          ready = false;
+          status.textContent = `\u753B\u9762\u8FDE\u63A5\u4E2D\u65AD\uFF1A${error.message}\u3002\u6B63\u5728\u91CD\u8BD5\u3002`;
+        }
+      } finally {
+        loading = false;
+        if (active2()) timer = setTimeout(refresh, ready ? 1100 : 3e3);
+      }
+    }
+    function send(event) {
+      if (!active2() || !ready) {
+        status.textContent = "\u8BF7\u7B49\u5F85\u5B98\u65B9\u753B\u9762\u52A0\u8F7D\u540E\u518D\u64CD\u4F5C\u3002";
+        return Promise.resolve();
+      }
+      if (queued >= 24) {
+        status.textContent = "\u8F93\u5165\u5C1A\u672A\u53D1\u9001\u5B8C\u6210\uFF0C\u8BF7\u7A0D\u5019\u3002";
+        return Promise.resolve();
+      }
+      queued++;
+      const task = queue.then(async () => {
+        if (!active2()) return;
+        await request3("input", { ...credentials, event }, controller.signal);
+        if (active2()) {
+          status.textContent = "\u64CD\u4F5C\u5DF2\u53D1\u9001\uFF0C\u7B49\u5F85\u5B98\u65B9\u9875\u9762\u54CD\u5E94";
+          void refresh();
+        }
+      }).catch((error) => {
+        if (active2()) {
+          status.textContent = `\u64CD\u4F5C\u672A\u5B8C\u6210\uFF1A${error.message}`;
+          onError(error);
+        }
+      }).finally(() => {
+        queued--;
+      });
+      queue = task;
+      return task;
+    }
+    const point = (event) => {
+      const rect = img.getBoundingClientRect();
+      return { x: Math.max(0, Math.min(479, (event.clientX - rect.left) * 480 / rect.width)), y: Math.max(0, Math.min(639, (event.clientY - rect.top) * 640 / rect.height)) };
+    };
+    img.onclick = (event) => {
+      img.focus();
+      void send({ type: "click", ...point(event) });
+    };
+    img.onkeydown = (event) => {
+      if (event.key === "Escape") {
+        img.blur();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (["Enter", "Tab", "Backspace", "Delete", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        void send({ type: "key", key: event.key, shift: event.shiftKey });
+      } else if (event.key.length === 1) {
+        event.preventDefault();
+        void send({ type: "text", text: event.key });
+      }
+    };
+    img.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      void send({ type: "wheel", ...point(event), deltaY: Math.max(-640, Math.min(640, event.deltaY)) });
+    }, { passive: false });
+    const sendText = () => {
+      const text = input.value;
+      if (!text || !ready) return;
+      input.value = "";
+      return send({ type: "text", text });
+    };
+    find("send").onclick = sendText;
+    input.onkeydown = (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void sendText();
+      }
+    };
+    for (const [name, key] of [["tab", "Tab"], ["backspace", "Backspace"], ["enter", "Enter"]]) find(name).onclick = () => send({ type: "key", key });
+    find("up").onclick = () => send({ type: "wheel", x: 240, y: 320, deltaY: -400 });
+    find("down").onclick = () => send({ type: "wheel", x: 240, y: 320, deltaY: 400 });
+    find("refresh").onclick = refresh;
+    void refresh();
+    return { destroy() {
+      closed = true;
+      ready = false;
+      clearTimeout(timer);
+      controller.abort();
+      input.value = "";
+      img.removeAttribute("src");
+      container.replaceChildren();
+    } };
+  }
+
   // prototype/tv-account.js
   var escape2 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   async function request(action, body, signal) {
@@ -7368,9 +7492,9 @@ ${final.result.text}`, "ok");
   }
   function mountTVAccount(container, { symbol = "NASDAQ:AAPL", onChanged = () => {
   } } = {}) {
-    let attempt = null, timer = null, restoreTimer = null, closed = false, busy = false, verifying = false, restoreBusy = false, statusUnavailable = false, generation = 0, loadSequence = 0, lastStatus = null;
+    let attempt = null, timer = null, restoreTimer = null, closed = false, busy = false, verifying = false, restoreBusy = false, statusUnavailable = false, generation = 0, loadSequence = 0, lastStatus = null, remoteView = null;
     const controller = new AbortController();
-    container.innerHTML = `<div class="settings-form"><p class="settings-hint">\u5728 TradingView \u5B98\u65B9\u9875\u9762\u767B\u5F55\u3002\u767B\u5F55\u540E\u70B9\u51FB\u201CCopy the secret key\u201D\u590D\u5236\u56DE\u8C03\u94FE\u63A5\u5E76\u7C98\u8D34\u5230\u4E0B\u65B9\uFF1B\u9700\u8981\u4E8C\u6B21\u9A8C\u8BC1\u65F6\u4F1A\u6253\u5F00\u72EC\u7ACB\u5B98\u65B9\u7A97\u53E3\u3002\u767B\u5F55\u4F1A\u8BDD\u4FDD\u5B58\u5230\u672C\u673A\u540E\uFF0C\u670D\u52A1\u542F\u52A8\u65F6\u81EA\u52A8\u6062\u590D\u5E76\u6838\u9A8C\uFF1B\u9000\u51FA\u8D26\u6237\u540C\u65F6\u6E05\u9664\u672C\u5730\u4F1A\u8BDD\u3002\u5B9E\u9645\u4FDD\u5B58\u72B6\u6001\u663E\u793A\u5728\u4E0B\u65B9\u3002</p><p data-tv-status role="status">\u6B63\u5728\u68C0\u67E5\u8D26\u6237\u2026</p><p class="settings-status" data-tv-persistence role="status"></p><div class="settings-actions"><button class="primary-button" data-tv-start>\u767B\u5F55 TradingView</button><button class="secondary-button" data-tv-restore hidden>\u91CD\u8BD5\u6062\u590D\u4E0E\u6838\u9A8C</button><button class="secondary-button" data-tv-logout hidden>\u9000\u51FA\u8D26\u6237\u5E76\u6E05\u9664\u672C\u5730\u4F1A\u8BDD</button></div><div data-tv-steps></div><hr/><label>\u9A8C\u8BC1\u5177\u4F53\u54C1\u79CD\u7684\u8D26\u6237\u884C\u60C5<input data-tv-symbol aria-label="\u9A8C\u8BC1\u54C1\u79CD" value="${escape2(symbol)}" placeholder="NASDAQ:AAPL"/></label><p class="settings-hint">\u4F7F\u7528\u6B64\u8D26\u6237\u8BF7\u6C42\u8BE5\u54C1\u79CD\uFF0C\u4E0D\u56DE\u9000\u5230\u533F\u540D\u6216\u5176\u4ED6\u6765\u6E90\u3002\u5404\u4EA4\u6613\u6240\u6743\u9650\u4E0E\u5EF6\u8FDF\u5206\u522B\u9A8C\u8BC1\u3002</p><button class="secondary-button" data-tv-verify disabled>\u9A8C\u8BC1\u8D26\u6237\u884C\u60C5</button><div data-tv-checks role="status"></div></div>`;
+    container.innerHTML = `<div class="settings-form"><p class="settings-hint">\u5728 TradingView \u5B98\u65B9\u9875\u9762\u767B\u5F55\u3002\u767B\u5F55\u540E\u70B9\u51FB\u201CCopy the secret key\u201D\u590D\u5236\u56DE\u8C03\u94FE\u63A5\u5E76\u7C98\u8D34\u5230\u4E0B\u65B9\uFF1B\u9700\u8981\u4E8C\u6B21\u9A8C\u8BC1\u65F6\uFF0C\u7F51\u9875\u7248\u5728\u4E0B\u65B9\u663E\u793A\u5B98\u65B9\u9A8C\u8BC1\u9875\u9762\uFF0C\u684C\u9762\u7248\u6253\u5F00\u72EC\u7ACB\u5B98\u65B9\u7A97\u53E3\u3002\u767B\u5F55\u4F1A\u8BDD\u4FDD\u5B58\u5230\u670D\u52A1\u6240\u5728\u8BBE\u5907\uFF0C\u670D\u52A1\u542F\u52A8\u65F6\u81EA\u52A8\u6062\u590D\u5E76\u6838\u9A8C\uFF1B\u9000\u51FA\u8D26\u6237\u540C\u65F6\u6E05\u9664\u4FDD\u5B58\u7684\u4F1A\u8BDD\u3002\u5B9E\u9645\u4FDD\u5B58\u72B6\u6001\u663E\u793A\u5728\u4E0B\u65B9\u3002</p><p data-tv-status role="status">\u6B63\u5728\u68C0\u67E5\u8D26\u6237\u2026</p><p class="settings-status" data-tv-persistence role="status"></p><div class="settings-actions"><button class="primary-button" data-tv-start>\u767B\u5F55 TradingView</button><button class="secondary-button" data-tv-restore hidden>\u91CD\u8BD5\u6062\u590D\u4E0E\u6838\u9A8C</button><button class="secondary-button" data-tv-logout hidden>\u9000\u51FA\u8D26\u6237\u5E76\u6E05\u9664\u4FDD\u5B58\u7684\u4F1A\u8BDD</button></div><div data-tv-steps></div><hr/><label>\u9A8C\u8BC1\u5177\u4F53\u54C1\u79CD\u7684\u8D26\u6237\u884C\u60C5<input data-tv-symbol aria-label="\u9A8C\u8BC1\u54C1\u79CD" value="${escape2(symbol)}" placeholder="NASDAQ:AAPL"/></label><p class="settings-hint">\u4F7F\u7528\u6B64\u8D26\u6237\u8BF7\u6C42\u8BE5\u54C1\u79CD\uFF0C\u4E0D\u56DE\u9000\u5230\u533F\u540D\u6216\u5176\u4ED6\u6765\u6E90\u3002\u5404\u4EA4\u6613\u6240\u6743\u9650\u4E0E\u5EF6\u8FDF\u5206\u522B\u9A8C\u8BC1\u3002</p><button class="secondary-button" data-tv-verify disabled>\u9A8C\u8BC1\u8D26\u6237\u884C\u60C5</button><div data-tv-checks role="status"></div></div>`;
     const find = (s) => container.querySelector(s), status = find("[data-tv-status]"), persistence = find("[data-tv-persistence]"), steps = find("[data-tv-steps]"), start = find("[data-tv-start]"), restore = find("[data-tv-restore]"), logout = find("[data-tv-logout]"), verify = find("[data-tv-verify]"), checks = find("[data-tv-checks]");
     const alive = () => !closed && container.isConnected;
     const current = (ticket) => alive() && ticket === generation;
@@ -7379,21 +7503,21 @@ ${final.result.text}`, "ok");
     function renderPersistence(data) {
       const p = data.persistence;
       if (!p) {
-        persistence.textContent = "\u670D\u52A1\u5C1A\u672A\u62A5\u544A\u672C\u5730\u4FDD\u5B58\u72B6\u6001\uFF1B\u4E0D\u80FD\u786E\u8BA4\u91CD\u542F\u540E\u53EF\u6062\u590D\u3002";
+        persistence.textContent = "\u670D\u52A1\u5C1A\u672A\u62A5\u544A\u670D\u52A1\u7AEF\u4FDD\u5B58\u72B6\u6001\uFF1B\u4E0D\u80FD\u786E\u8BA4\u91CD\u542F\u540E\u53EF\u6062\u590D\u3002";
         return;
       }
       if (p.error) {
         persistence.textContent = `${p.saved ? "\u672C\u5730\u4ECD\u6709\u4F1A\u8BDD\u5B58\u6863\uFF0C\u5B58\u50A8\u64CD\u4F5C\u672A\u5B8C\u6210" : "\u767B\u5F55\u4F1A\u8BDD\u672A\u4FDD\u5B58"}\uFF1A${p.error}${!p.saved && hasSession(data) ? "\u3002\u672C\u6B21\u4ECD\u53EF\u4F7F\u7528\uFF0C\u670D\u52A1\u91CD\u542F\u540E\u53EF\u80FD\u9700\u8981\u91CD\u65B0\u767B\u5F55\u3002" : ""}`;
         return;
       }
-      persistence.textContent = !p.enabled ? "\u6B64\u670D\u52A1\u672A\u542F\u7528\u672C\u673A\u4F1A\u8BDD\u4FDD\u5B58\u3002" : p.saved ? "\u767B\u5F55\u4F1A\u8BDD\u5DF2\u4FDD\u5B58\u5728\u672C\u673A\uFF1B\u670D\u52A1\u542F\u52A8\u65F6\u81EA\u52A8\u6062\u590D\u5E76\u6838\u9A8C\u3002" : hasSession(data) ? "\u767B\u5F55\u4F1A\u8BDD\u672A\u4FDD\u5B58\uFF1B\u670D\u52A1\u91CD\u542F\u540E\u9700\u8981\u91CD\u65B0\u767B\u5F55\u3002" : "\u672C\u673A\u6CA1\u6709\u5DF2\u4FDD\u5B58\u7684\u767B\u5F55\u4F1A\u8BDD\u3002";
+      persistence.textContent = !p.enabled ? "\u6B64\u670D\u52A1\u672A\u542F\u7528\u5DF2\u4FDD\u5B58\u4F1A\u8BDD\u4FDD\u5B58\u3002" : p.saved ? "\u767B\u5F55\u4F1A\u8BDD\u5DF2\u4FDD\u5B58\u5728\u670D\u52A1\u6240\u5728\u8BBE\u5907\uFF1B\u670D\u52A1\u542F\u52A8\u65F6\u81EA\u52A8\u6062\u590D\u5E76\u6838\u9A8C\u3002" : hasSession(data) ? "\u767B\u5F55\u4F1A\u8BDD\u672A\u4FDD\u5B58\uFF1B\u670D\u52A1\u91CD\u542F\u540E\u9700\u8981\u91CD\u65B0\u767B\u5F55\u3002" : "\u5F53\u524D\u670D\u52A1\u6CA1\u6709\u5DF2\u4FDD\u5B58\u7684\u767B\u5F55\u4F1A\u8BDD\u3002";
     }
     function render(data) {
       if (!alive()) return;
       lastStatus = data;
       statusUnavailable = false;
       const logged = Boolean(data.connected), stored = hasSession(data), state2 = data.sessionState, isRestoring = Boolean(data.restoring || restoreBusy);
-      status.textContent = isRestoring ? "\u6B63\u5728\u6062\u590D\u672C\u673A\u4F1A\u8BDD\u5E76\u6838\u9A8C\u8D26\u6237\u2026" : stored ? `${data.restored ? logged ? "\u5DF2\u6062\u590D\u672C\u673A\u4F1A\u8BDD \xB7 " : "\u5DF2\u8F7D\u5165\u672C\u673A\u4F1A\u8BDD \xB7 " : ""}${logged ? "\u8D26\u6237\u8EAB\u4EFD\u5DF2\u6838\u9A8C" : "\u8D26\u6237\u8EAB\u4EFD\u6682\u672A\u91CD\u65B0\u6838\u9A8C"} ${data.username || ""} \xB7 ${data.subscription || data.plan || ""}${data.expiresAt ? " \xB7 \u672C\u673A\u4F1A\u8BDD\u622A\u6B62 " + new Date(data.expiresAt).toLocaleString("zh-CN") : ""}${data.expiresSoon ? " \xB7 \u4F1A\u8BDD\u5373\u5C06\u5230\u671F" : ""}${data.message ? " \xB7 " + data.message : ""}` : data.message || ({ expired: "\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55", rejected: "\u8D26\u6237\u9A8C\u8BC1\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55" }[state2] || "\u672A\u767B\u5F55\u8D26\u6237");
+      status.textContent = isRestoring ? "\u6B63\u5728\u6062\u590D\u5DF2\u4FDD\u5B58\u4F1A\u8BDD\u5E76\u6838\u9A8C\u8D26\u6237\u2026" : stored ? `${data.restored ? logged ? "\u5DF2\u6062\u590D\u5DF2\u4FDD\u5B58\u4F1A\u8BDD \xB7 " : "\u5DF2\u8F7D\u5165\u5DF2\u4FDD\u5B58\u4F1A\u8BDD \xB7 " : ""}${logged ? "\u8D26\u6237\u8EAB\u4EFD\u5DF2\u6838\u9A8C" : "\u8D26\u6237\u8EAB\u4EFD\u6682\u672A\u91CD\u65B0\u6838\u9A8C"} ${data.username || ""} \xB7 ${data.subscription || data.plan || ""}${data.expiresAt ? " \xB7 \u5DF2\u4FDD\u5B58\u4F1A\u8BDD\u622A\u6B62 " + new Date(data.expiresAt).toLocaleString("zh-CN") : ""}${data.expiresSoon ? " \xB7 \u4F1A\u8BDD\u5373\u5C06\u5230\u671F" : ""}${data.message ? " \xB7 " + data.message : ""}` : data.message || ({ expired: "\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55", rejected: "\u8D26\u6237\u9A8C\u8BC1\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55" }[state2] || "\u672A\u767B\u5F55\u8D26\u6237");
       renderPersistence(data);
       logout.hidden = !(stored || canRestore(data) || isRestoring);
       verify.disabled = !stored || verifying || isRestoring;
@@ -7430,7 +7554,12 @@ ${final.result.text}`, "ok");
         }
       }
     }
+    function closeRemote() {
+      remoteView?.destroy();
+      remoteView = null;
+    }
     function detachAttempt() {
+      closeRemote();
       clearTimeout(timer);
       timer = null;
       busy = false;
@@ -7445,19 +7574,27 @@ ${final.result.text}`, "ok");
     function updateAttempt(data) {
       if (!alive()) return;
       if (data.status === "connected") {
+        closeRemote();
         attempt = null;
         clearTimeout(timer);
         steps.replaceChildren();
         render(data);
         return;
       }
-      status.textContent = data.message || ({ awaiting_login: "\u7B49\u5F85\u5B98\u65B9\u7F51\u9875\u767B\u5F55\u4E0E\u56DE\u8C03\u94FE\u63A5", verification_required: "\u8BF7\u5728\u72EC\u7ACB\u5B98\u65B9\u7A97\u53E3\u5B8C\u6210\u4E8C\u6B21\u9A8C\u8BC1", expired: "\u767B\u5F55\u6B65\u9AA4\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u5F00\u59CB", failed: "\u767B\u5F55\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u5F00\u59CB", cancelled: "\u767B\u5F55\u5DF2\u53D6\u6D88" }[data.status] || "\u6B63\u5728\u5904\u7406\u767B\u5F55");
+      status.textContent = data.message || ({ awaiting_login: "\u7B49\u5F85\u5B98\u65B9\u7F51\u9875\u767B\u5F55\u4E0E\u56DE\u8C03\u94FE\u63A5", verification_required: (data.verificationMode || attempt?.verificationMode) === "web" ? "\u8BF7\u5728\u4E0B\u65B9\u5B98\u65B9\u9875\u9762\u5B8C\u6210\u4E8C\u6B21\u9A8C\u8BC1" : "\u8BF7\u5728\u72EC\u7ACB\u5B98\u65B9\u7A97\u53E3\u5B8C\u6210\u4E8C\u6B21\u9A8C\u8BC1", expired: "\u767B\u5F55\u6B65\u9AA4\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u5F00\u59CB", failed: "\u767B\u5F55\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u5F00\u59CB", cancelled: "\u767B\u5F55\u5DF2\u53D6\u6D88" }[data.status] || "\u6B63\u5728\u5904\u7406\u767B\u5F55");
       const needsVerification = data.status === "verification_required";
-      if (attempt) attempt.status = data.status;
-      if (find("[data-tv-focus]")) find("[data-tv-focus]").hidden = !needsVerification;
+      if (attempt) {
+        attempt.status = data.status;
+        if (data.verificationMode) attempt.verificationMode = data.verificationMode;
+      }
+      const webVerification = needsVerification && attempt?.verificationMode === "web";
+      if (webVerification && !remoteView && find("[data-tv-remote]")) remoteView = mountTVVerification(find("[data-tv-remote]"), { request, attempt });
+      if (!webVerification) closeRemote();
+      if (find("[data-tv-focus]")) find("[data-tv-focus]").hidden = !needsVerification || webVerification;
       if (find("[data-tv-submit]")) find("[data-tv-submit]").hidden = needsVerification;
       if (find("[data-tv-callback-field]")) find("[data-tv-callback-field]").hidden = needsVerification;
       if (["expired", "failed", "cancelled", "rejected"].includes(data.status)) {
+        closeRemote();
         attempt = null;
         clearTimeout(timer);
         steps.replaceChildren();
@@ -7500,10 +7637,10 @@ ${final.result.text}`, "ok");
         lastStatus = null;
         logout.hidden = true;
         restore.hidden = true;
-        persistence.textContent = "\u6B63\u5728\u91CD\u65B0\u767B\u5F55\uFF1B\u65B0\u7684\u672C\u5730\u4FDD\u5B58\u72B6\u6001\u5C06\u5728\u767B\u5F55\u5B8C\u6210\u540E\u786E\u8BA4\u3002";
+        persistence.textContent = "\u6B63\u5728\u91CD\u65B0\u767B\u5F55\uFF1B\u65B0\u7684\u670D\u52A1\u7AEF\u4FDD\u5B58\u72B6\u6001\u5C06\u5728\u767B\u5F55\u5B8C\u6210\u540E\u786E\u8BA4\u3002";
         updateAttempt(next);
         onChanged({ connected: false, authenticated: false, sessionState: "disconnected", message: "\u6B63\u5728\u767B\u5F55\uFF0C\u65E7\u8D26\u6237\u4F1A\u8BDD\u5DF2\u505C\u6B62" });
-        steps.innerHTML = `<p><a class="settings-link" href="${escape2(next.authUrl)}" target="_blank" rel="noreferrer">\u6253\u5F00 TradingView \u5B98\u65B9\u767B\u5F55\u9875\u9762 \u2197</a></p><label data-tv-callback-field>\u56DE\u8C03\u94FE\u63A5<input data-tv-callback aria-label="TV \u56DE\u8C03\u94FE\u63A5" type="password" autocomplete="off" placeholder="tradingview://browser-auth/?token=\u2026"/></label><div class="settings-actions"><button class="primary-button" data-tv-submit>\u63D0\u4EA4\u56DE\u8C03</button><button class="secondary-button" data-tv-focus hidden>\u91CD\u65B0\u663E\u793A\u9A8C\u8BC1\u7A97\u53E3</button><button class="secondary-button" data-tv-cancel>\u53D6\u6D88\u767B\u5F55</button></div>`;
+        steps.innerHTML = `<p><a class="settings-link" href="${escape2(next.authUrl)}" target="_blank" rel="noreferrer">\u6253\u5F00 TradingView \u5B98\u65B9\u767B\u5F55\u9875\u9762 \u2197</a></p><label data-tv-callback-field>\u56DE\u8C03\u94FE\u63A5<input data-tv-callback aria-label="TV \u56DE\u8C03\u94FE\u63A5" type="password" autocomplete="off" placeholder="tradingview://browser-auth/?token=\u2026"/></label><div class="settings-actions"><button class="primary-button" data-tv-submit>\u63D0\u4EA4\u56DE\u8C03</button><button class="secondary-button" data-tv-focus hidden>\u91CD\u65B0\u663E\u793A\u9A8C\u8BC1\u7A97\u53E3</button><button class="secondary-button" data-tv-cancel>\u53D6\u6D88\u767B\u5F55</button></div><div data-tv-remote></div>`;
         find("[data-tv-submit]").onclick = async () => {
           const button = find("[data-tv-submit]"), input = find("[data-tv-callback]"), pending2 = attempt, submitTicket = generation;
           if (!pending2) return;
@@ -7564,7 +7701,7 @@ ${final.result.text}`, "ok");
       start.disabled = true;
       restore.disabled = true;
       verify.disabled = true;
-      status.textContent = "\u6B63\u5728\u6062\u590D\u672C\u673A\u4F1A\u8BDD\u5E76\u6838\u9A8C\u8D26\u6237\u2026";
+      status.textContent = "\u6B63\u5728\u6062\u590D\u5DF2\u4FDD\u5B58\u4F1A\u8BDD\u5E76\u6838\u9A8C\u8D26\u6237\u2026";
       try {
         await cancelRemote(old);
         if (!current(ticket)) return;

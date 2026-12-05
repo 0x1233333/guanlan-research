@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fetchTradingView } from './market-data/tradingview.mjs';
 import { MarketError } from './market-data/common.mjs';
 import { createTradingViewSessionStore } from './tradingview-session-store.mjs';
+import { createRemoteControls, allowedVerificationRequest, REMOTE_VIEWPORT } from './tradingview-remote.mjs';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 TVDesktop/3.4.1';
 const names = new Set(['sessionid', 'sessionid_sign', 'device_t', 'csrftoken']);
@@ -101,24 +102,27 @@ async function profile(fetcher, cookies, signal) {
 
 /** Fresh temporary profile and private debugging pipe. The optional process injection is
  * only for local unit tests: tests never launch a browser or read an existing profile. */
-export async function openIsolatedVerification({ cookies, factor, signal }, { spawnProcess = spawn, candidates = [process.env.TRADINGVIEW_BROWSER_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'].filter(Boolean) } = {}) {
+export async function openIsolatedVerification({ cookies, factor, signal }, { spawnProcess = spawn, remote = process.env.GUANLAN_TV_WEB_VERIFICATION==='1', candidates = [process.env.TRADINGVIEW_BROWSER_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean) } = {}) {
   if (!/^[a-z][a-z0-9_-]{0,39}$/.test(factor)) throw loginError('不支持此验证方式');
   signal?.throwIfAborted();
   let executable;
   for (const candidate of candidates) { try { await access(candidate, constants.X_OK); executable = candidate; break; } catch {} }
-  if (!executable) throw loginError('二次验证需要本机 Chrome 或 Edge；可用 TRADINGVIEW_BROWSER_PATH 指定浏览器');
+  if (!executable) throw loginError('二次验证需要服务所在设备安装 Chromium、Chrome 或 Edge；可用 TRADINGVIEW_BROWSER_PATH 指定浏览器');
   signal?.throwIfAborted();
   const dir = await mkdtemp(path.join(os.tmpdir(), 'research-tv-auth-'));
   let child;
-  try { signal?.throwIfAborted(); child = spawnProcess(executable, [`--user-data-dir=${dir}`, '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-sync', '--new-window', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] }); }
+  try { signal?.throwIfAborted(); child = spawnProcess(executable, [`--user-data-dir=${dir}`, '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--disable-sync', ...(remote?['--headless=new','--disable-dev-shm-usage',`--window-size=${REMOTE_VIEWPORT.width},${REMOTE_VIEWPORT.height}`]:['--new-window']), 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] }); }
   catch (error) { await rm(dir, { recursive: true, force: true }); throw error; }
-  let sequence = 0, buffer = '', closed = false, exited = false, closeTask = null, sessionId,targetId,verificationVersion=0;
+  let sequence = 0, buffer = '', closed = false, exited = false, closeTask = null, cleanupTask=null, sessionId,targetId,verificationVersion=0,remoteControls;
+  // Chrome subprocesses may finish writing just after the main process exits.
+  // Share one removal task between the exit handler and close(), with retries.
+  const cleanup=()=>cleanupTask??=rm(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100});
   const verificationRequests=new Set();
   let resolveExit;
   const exitPromise = new Promise(resolve => { resolveExit = resolve; });
   const pending = new Map();
   const fail = () => { for (const item of pending.values()) { clearTimeout(item.timer); item.reject(loginError('验证窗口已关闭')); } pending.clear(); };
-  const onExit = () => { exited = true; fail(); resolveExit(); void rm(dir, { recursive: true, force: true }).catch(() => {}); };
+  const onExit = () => { exited = true; fail(); resolveExit(); void cleanup().catch(() => {}); };
   child.once('exit', onExit);
   child.once('error', onExit);
   child.stdio[4].on('error', fail);
@@ -131,7 +135,12 @@ export async function openIsolatedVerification({ cookies, factor, signal }, { sp
       try {
         const response = JSON.parse(raw), item = pending.get(response.id);
         if(item){pending.delete(response.id);clearTimeout(item.timer);response.error?item.reject(loginError('验证窗口操作失败')):item.resolve(response.result);}
+        if(remote&&response.method==='Target.targetCreated'&&response.params?.targetInfo?.type==='page'&&response.params.targetInfo.targetId!==targetId)void call('Target.closeTarget',{targetId:response.params.targetInfo.targetId}).catch(()=>{});
         if(response.sessionId!==sessionId)continue;
+        if(remote&&response.method==='Fetch.requestPaused'){
+          const p=response.params,allowed=allowedVerificationRequest(p.request.url);
+          void call(allowed?'Fetch.continueRequest':'Fetch.failRequest',{requestId:p.requestId,...(allowed?{}:{errorReason:'BlockedByClient'})},sessionId).catch(()=>{});
+        }
         if(response.method==='Network.responseReceived'&&response.params?.response?.status===200){const url=new URL(response.params.response.url);if(url.protocol==='https:'&&allowedHosts.has(url.hostname)&&/^\/accounts\/two-factor\/signin\/[a-z0-9_-]+\/$/.test(url.pathname))verificationRequests.add(response.params.requestId);}
         if(response.method==='Network.loadingFinished'&&verificationRequests.delete(response.params?.requestId))verificationVersion++;
         if(response.method==='Page.frameNavigated'&&!response.params?.frame?.parentId){const url=new URL(response.params.frame.url);if(url.protocol==='https:'&&allowedHosts.has(url.hostname)&&url.pathname==='/')verificationVersion++;}
@@ -148,12 +157,12 @@ export async function openIsolatedVerification({ cookies, factor, signal }, { sp
   const waitExit = ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); exitPromise.then(() => { clearTimeout(timer); resolve(); }); });
   const close = () => {
     if (closeTask) return closeTask;
-    closed = true; fail(); signal?.removeEventListener('abort', onAbort);
+    closed = true; fail(); remoteControls?.clear(); signal?.removeEventListener('abort', onAbort);
     closeTask = (async () => {
       if (!exited) { child.kill('SIGTERM'); await waitExit(1500); }
       if (!exited) { child.kill('SIGKILL'); await waitExit(1500); }
       // Do not race a live Chrome process recreating its credential directory.
-      if (exited) await rm(dir, { recursive: true, force: true });
+      if (exited) await cleanup();
       else throw loginError('验证窗口未能关闭，请关闭该独立窗口');
     })();
     return closeTask;
@@ -162,6 +171,7 @@ export async function openIsolatedVerification({ cookies, factor, signal }, { sp
   signal?.addEventListener('abort', onAbort, { once: true });
   if (signal?.aborted) onAbort();
   const focus = async () => {
+    if(remote){await call('Page.bringToFront',{},sessionId);return {focusRequested:true};}
     // Restore a minimized window before activating its exact tab. These commands
     // address only this helper's private CDP pipe, never an existing user profile.
     const errors=[];
@@ -183,13 +193,20 @@ export async function openIsolatedVerification({ cookies, factor, signal }, { sp
     // form bodies; this helper never calls getRequestPostData/getResponseBody.
     await call('Network.enable', {maxPostDataSize:1}, sessionId);
     await call('Page.enable', {}, sessionId);
+    if(remote){
+      await call('Emulation.setDeviceMetricsOverride',{...REMOTE_VIEWPORT,deviceScaleFactor:1,mobile:false},sessionId);
+      await call('Browser.setDownloadBehavior',{behavior:'deny'});
+      await call('Target.setDiscoverTargets',{discover:true});
+      await call('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]},sessionId);
+      remoteControls=createRemoteControls(call,sessionId);
+    }
     await call('Network.setUserAgentOverride', { userAgent: UA }, sessionId);
     await call('Network.setCookies', { cookies }, sessionId);
     await call('Page.navigate', { url: `https://www.tradingview.com/accounts/two-factor/complete/${factor}/` }, sessionId);
     let focusWarning;
     try { await focus(); } catch(error) { if(closed||exited||signal?.aborted)throw error;focusWarning=publicError(error); }
     signal?.throwIfAborted();
-    return { close,focus,focusWarning,verificationVersion:()=>verificationVersion,isClosed:()=>closed||exited, async cookies() { const result = await call('Network.getCookies', { urls: ['https://www.tradingview.com/'] }, sessionId); return result.cookies.filter(c => names.has(c.name) && (allowedHosts.has(c.domain.replace(/^\./, '')) || c.domain.replace(/^\./, '') === 'tradingview.com')).map(({ name, value, domain, path: cookiePath, expires }) => ({ name, value, domain, path: cookiePath, ...(Number.isFinite(expires)?{expires}:{}) })); } };
+    return { close,focus,focusWarning,...(remote?{mode:'web',frame:remoteControls.frame,input:remoteControls.input}:{}),verificationVersion:()=>verificationVersion,isClosed:()=>closed||exited, async cookies() { const result = await call('Network.getCookies', { urls: ['https://www.tradingview.com/'] }, sessionId); return result.cookies.filter(c => names.has(c.name) && (allowedHosts.has(c.domain.replace(/^\./, '')) || c.domain.replace(/^\./, '') === 'tradingview.com')).map(({ name, value, domain, path: cookiePath, expires }) => ({ name, value, domain, path: cookiePath, ...(Number.isFinite(expires)?{expires}:{}) })); } };
   } catch (error) { await close().catch(() => {}); throw error; }
 }
 
@@ -393,6 +410,16 @@ export function createTradingViewAuth({ fetcher = fetch, browserFactory = openIs
     }
     const a = attempts.get(b.attemptId);
     if (!a || !sameSecret(a.proof, b.proof)) throw loginError('登录请求无效，请重新开始');
+    if(action==='frame'||action==='input'){
+      assertActive(a,['verification_required']);
+      const browser=a.browser;
+      if(browser?.mode!=='web'||typeof browser[action]!=='function')throw loginError('此登录步骤没有网页验证窗口');
+      if(browser.isClosed?.())throw loginError('验证窗口已关闭，请重新登录');
+      let result;
+      try{result=await browser[action](b.event);}catch(error){throw loginError(error.message);}
+      assertActive(a,['verification_required']);
+      return {ok:true,...(action==='frame'?{frame:result}:result)};
+    }
     if (action === 'cancel') { const clearing=connected?.attemptId === a.id?retireSession('disconnected','登录已取消'):Promise.resolve(); invalidate(a, 'cancelled'); attempts.delete(a.id); await Promise.all([clearing,stopAttempt(a)]); return { ok: true, status: 'cancelled' }; }
     if (action === 'focus') {
       assertActive(a,['verification_required']);
@@ -404,7 +431,7 @@ export function createTradingViewAuth({ fetcher = fetch, browserFactory = openIs
       a.message='已请求显示独立验证窗口，请在 TradingView 官方页面输入验证码。';
       return {ok:true,status:a.status,focusRequested:true,message:a.message,expiresAt:a.expiresAt};
     }
-    if (action === 'status') { await check(a);const sessionState=publicSession();return a.status==='connected'?{ok:true,status:sessionState.connected?'connected':sessionState.sessionState,...sessionState}:{ok:true,status:a.status,message:a.message,expiresAt:a.expiresAt}; }
+    if (action === 'status') { await check(a);const sessionState=publicSession();return a.status==='connected'?{ok:true,status:sessionState.connected?'connected':sessionState.sessionState,...sessionState}:{ok:true,status:a.status,message:a.message,expiresAt:a.expiresAt,...(a.browser?.mode==='web'?{verificationMode:'web'}:{})}; }
     if (action !== 'complete') throw loginError('无效操作');
     assertActive(a, ['awaiting_login']);
     const token = callbackToken(b.link); a.status = 'exchanging';
@@ -426,9 +453,9 @@ export function createTradingViewAuth({ fetcher = fetch, browserFactory = openIs
         const browser = await browserFactory({ cookies: a.cookies, factor, signal: a.controller.signal });
         if (!isActive(a, ['exchanging'])) { await browser.close().catch(() => {}); assertActive(a, ['exchanging']); }
         a.browser = browser; a.status = 'verification_required'; a.verifier = ''; a.cookies = [];
-        a.message=browser.focusWarning||'请在独立的 TradingView 官方窗口完成二次验证。若窗口未显示，点击“重新显示验证窗口”。';
+        a.message=browser.mode==='web'?'请在下方 TradingView 官方页面完成二次验证。':browser.focusWarning||'请在独立的 TradingView 官方窗口完成二次验证。若窗口未显示，点击“重新显示验证窗口”。';
         a.poll = setInterval(() => void check(a), 2000); a.poll.unref();
-        return { ok: true, status: a.status, factor, message: a.message, expiresAt: a.expiresAt };
+        return { ok: true, status: a.status, factor, message: a.message, expiresAt: a.expiresAt,...(browser.mode==='web'?{verificationMode:'web'}:{}) };
       }
       if (!response.ok || !(await establish(a, a.cookies))) throw loginError('登录尚未完成，未取得有效账户会话');
       return { ok: true, status: 'connected', ...publicSession() };
@@ -442,7 +469,7 @@ export function createTradingViewAuth({ fetcher = fetch, browserFactory = openIs
     if (!url.pathname.startsWith('/api/tradingview/auth/')) return false;
     const respond = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
     try {
-      const match = /^\/api\/tradingview\/auth\/(start|complete|status|cancel|logout|verify|focus|restore)$/.exec(url.pathname);
+      const match = /^\/api\/tradingview\/auth\/(start|complete|status|cancel|logout|verify|focus|restore|frame|input)$/.exec(url.pathname);
       if (!match) throw loginError('无效操作');
       const action = match[1];
       if (req.method === 'GET' && action === 'status') { respond(200, await operation('status')); return true; }
