@@ -9,7 +9,7 @@ const needles=[];
 function secret(label,value){if(typeof value==='string'&&value.length>=5)needles.push({label,bytes:Buffer.from(value)});}
 try{const record=await createTradingViewSessionStore().load();if(record){secret('TradingView account identity',record.username);for(const cookie of record.cookies)secret('TradingView session cookie',cookie.value);}}catch{throw Error('无法读取本机 TradingView 会话进行已知值排查；未输出会话内容');}
 for(const file of [path.join(os.homedir(),'.guanlan-research/tradingview/session.key'),'data/custom-sources.key']){try{needles.push({label:'local encryption key',bytes:await readFile(file)});}catch(e){if(e.code!=='ENOENT')throw e;}}
-for(const file of ['data/personal-sync/access.json',path.join(os.homedir(),'.guanlan-research/ai.json')]){try{const value=JSON.parse(await readFile(file,'utf8'));secret('personal sync token',value.token);secret('AI API key',value.api?.apiKey);}catch(e){if(e.code!=='ENOENT')throw e;}}
+for(const file of ['data/deployment/web-access.json','data/personal-sync/access.json',path.join(os.homedir(),'.guanlan-research/ai.json')]){try{const value=JSON.parse(await readFile(file,'utf8'));secret('personal web password',value.password);secret('personal sync token',value.token);secret('AI API key',value.api?.apiKey);}catch(e){if(e.code!=='ENOENT')throw e;}}
 secret('developer home path',os.homedir());
 const roots=new Set(['backend.mjs','desktop','prototype','icon.png','LICENSE','WS-LICENSE.txt','package.json']);
 const banned=/(^|\/)(data|\.git|\.ssh|logs|Default|Session Storage|Local Storage|IndexedDB)(\/|$)|(^|\/)(access\.json|session\.enc\.json|session\.key|custom-sources\.(json|key)|ai\.json|workspace\.sqlite.*|Cookies|Login Data|desktop\.log|\.env.*)$/i;

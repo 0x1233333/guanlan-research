@@ -1,4 +1,4 @@
-# 桌面版 0.6.0
+# 桌面版 0.7.0
 
 ## 安装与直接运行
 
@@ -6,9 +6,9 @@
 
 | 系统 | 安装版 | 直接运行版 |
 | --- | --- | --- |
-| macOS Apple Silicon（M 系列） | `Guanlan-0.6.0-mac-arm64.dmg` | `Guanlan-0.6.0-mac-arm64.zip` |
-| macOS Intel | `Guanlan-0.6.0-mac-x64.dmg` | `Guanlan-0.6.0-mac-x64.zip` |
-| Windows x64 | `Guanlan-0.6.0-windows-x64-Setup.exe` | `Guanlan-0.6.0-windows-x64-Portable.exe` 或 `Guanlan-0.6.0-win-x64.zip` |
+| macOS Apple Silicon（M 系列） | `Guanlan-0.7.0-mac-arm64.dmg` | `Guanlan-0.7.0-mac-arm64.zip` |
+| macOS Intel | `Guanlan-0.7.0-mac-x64.dmg` | `Guanlan-0.7.0-mac-x64.zip` |
+| Windows x64 | `Guanlan-0.7.0-windows-x64-Setup.exe` | `Guanlan-0.7.0-windows-x64-Portable.exe` 或 `Guanlan-0.7.0-win-x64.zip` |
 
 Mac 打开 DMG 后拖入 Applications；ZIP 解压后启动应用。Windows 安装版可以选择安装目录；免安装 EXE 双击启动，ZIP 须完整解压后启动 `Guanlan Research.exe`。程序已带 Chromium、Node 24.23.0 和 SQLite；使用者不需要安装 Node、npm 或 Python。联网获取行情不等于依赖用户的开发环境。
 
@@ -31,21 +31,21 @@ Mac 应用仅使用本地 ad-hoc 签名，已通过签名完整性检查，但�
 
 TV 二次验证使用应用内独立临时窗口，启动时自动显示并请求前置，不依赖系统 Chrome 路径。Codex / Antigravity 仍通过使用者自己安装和登录的正式 CLI 连接；也可在应用中填写兼容模型 API。分发包不附带任何人的 AI 或行情账户。
 
-## 本轮验证
+## 0.7.0 更新与验证
+
+新增任意受支持标的输入及折线叠加、向过去拖动自动补载历史、图上选择时间区间进行 AI 分析。主图继续保留蜡烛、绘图和指标；操作与数据边界见 [看盘与区间研究](web-analysis-update.md)。退出应用后替换程序文件即可更新；沿用原资料目录，不需要清空绘图、笔记或登录会话。首次安装的干净资料目录没有预置账户。
 
 验证时间：2026-12-05（台北时间）。
 
-- macOS arm64：0.6.0 最终应用自检验证四图初始化、真实 Binance K 线、SQLite 写入和重启恢复。前一版本另已手动绘制三点圆弧、保存笔记、启用本机同步，并确认退出重开后圆弧与笔记仍在。
-- macOS x64：在 Apple Silicon 上通过 Rosetta 实际启动最终 Intel 应用，完成四图初始化、真实行情及 SQLite 写入；尚未在物理 Intel Mac 上测试。
-- Windows 11 x64：在独立 Windows 机器构建并运行最终应用，两次启动确认 SQLite 恢复；实际运行免安装 EXE，以及静默安装、启动和卸载安装版。二者均初始化四图、取得真实 Binance K 线并写入 SQLite。
-- Windows 图表显示补测：实际截取启动后与 30 秒后的应用画面，四图均能显示，界面计时持续更新；未捕获 JavaScript 异常或渲染器崩溃。画面和日志摘要见 `windows-desktop-render.png`、`windows-desktop-render.json`。
-- 各平台干净资料目录的 TV 状态均为未登录。内置 HTTP 服务拒绝无桌面私有令牌的请求。
-- 317 项自动测试通过，JavaScript 语法检查通过。
-- Mac DMG、Mac/Windows ZIP 和 Windows 安装/免安装包解包核对；应用核心文件一致，分发目录和包内不含当前 TV 身份、会话 Cookie、加密密钥或个人同步令牌。对照本机已知值时仅在内存读取，不将值写入报告。
+- macOS arm64：最终应用完成四图初始化、真实 Binance K 线、SQLite 写入与重启恢复。另在最终应用内实际添加 SOLUSDT 主图和 BNBUSDT 叠加线、手动及拖动补载历史、绘制 AI 时间选区，调用本机已登录的 Codex 获得真实分析并保存笔记；重启后笔记恢复，旧选区没有重复触发模型调用。
+- macOS x64：在 Apple Silicon 上通过 Rosetta 两次启动最终 Intel 应用，完成四图初始化、真实行情及 SQLite 重启恢复；没有物理 Intel Mac 验收。两种 Mac 应用均通过 ad-hoc 签名完整性检查。
+- Windows 11 x64：在独立 Windows 机器构建并运行最终应用，两次启动验证真实行情及 SQLite 恢复；复用此前的独立测试资料目录确认升级保留资料。实际执行免安装 EXE，以及静默安装、启动和卸载安装版。
+- 干净 TV 状态与内置服务访问控制通过。332 项自动测试及 JavaScript 语法检查通过。
+- 分发目录及各格式包内核心文件核对一致；隐私审查对照本机已知 TV 身份、会话 Cookie、加密密钥、个人同步令牌和网站密码，没有匹配。审查仅输出类别和检查结果，不输出秘密。构建白名单不包含 AI 配置、CLI 认证文件或个人资料目录。
 
-本地验收记录（含设备环境，不随公开仓库分发）：`macos-desktop-smoke.json`、`macos-intel-rosetta-smoke.json`、`windows-desktop-smoke-1.json`、`windows-desktop-smoke-2.json`、`windows-portable.json`、`windows-installer.json`、`distribution-privacy-audit.json` 和 `desktop-archive-verification.json`。最终文件校验和位于 `dist/SHA256SUMS.txt`。
+本地验收记录位于被 Git 忽略的 `data/deployment/` 和 `release/audit-070/`；账户记录、测试配置、截图和设备环境不随公开仓库或应用发布。下载文件校验和见 Release 的 `SHA256SUMS-0.7.0.txt`。
 
-测试边界：本轮未重新执行真人 TV 二次验证或 Windows 上的 AI 账户授权；旧服务的真实登录验收不能代替新桌面窗口的账户验收。Windows 验证为实际 Electron 画面、初始化和 API/持久化自检，未逐项手动操作全部绘图工具。Windows SSH 测试会话启动时出现 GPU 进程退出及 WebGL 上下文丢失日志，随后取得的四图画面正常；仍需交互会话下长期图表测试，不能据此承诺不存在显卡兼容问题。手机、平板及 Android 不在本轮桌面交付范围内。
+测试边界：本轮没有重新执行真人 TV 二次验证、Windows AI 账户授权或全部绘图工具的人工操作。Windows SSH 图形会话本轮出现 GPU 进程退出警告，此前也记录过 WebGL 上下文丢失，不能把自动检查通过视作所有显卡和长期运行场景的保证。手机、平板及 Android 由独立工作推进，不属于此桌面版本的验收范围。
 
 ## 从源码构建
 
