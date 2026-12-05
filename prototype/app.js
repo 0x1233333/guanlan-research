@@ -1,5 +1,6 @@
 import {publicAsset,assetFromId} from './market-symbols.js';
-import {ensureAsset,loadOlderBars} from './data.js';
+import {ensureAsset,loadOlderBars,rememberSearchAsset} from './data.js';
+import {mountSymbolSearch} from './symbol-search.js';
 import {rangeResearchContext} from './range-research.js';
 import { ASSETS, restoreMarketCache, MARKET_SOURCES, refreshMarketCatalog, applyMarketCatalog, invalidateMarketData, getBars, getSnapshot, fetchBars, formatPrice, formatTime } from './data.js';
 import { ChartSurface } from './vela-adapter.js';
@@ -90,7 +91,7 @@ let chartInstances=[],focusIndex=null,workspaceLayout=null,autoSaveTimer;
 let aiResearch=null;
 const themeController=new ThemeController({onChange:()=>{chartInstances.forEach(chart=>chart.applyTheme());}});
 function ensurePanel(id){if(workspaceLayout&&!workspaceLayout.getState().layouts[state.workspace].panels[id])workspaceLayout.togglePanel(id);}
-let tool='cursor', magnet=false, filter='all', bottomTab='notes', toastTimer, researchRequest=0, currentResearch=null, currentQuestion='', currentContext=null;
+let tool='cursor', magnet=false, bottomTab='notes', toastTimer, researchRequest=0, currentResearch=null, currentQuestion='', currentContext=null;
 const configs=()=>state.workspace==='compare'?state.compare:state.global;
 const visibleIndices=()=>state.workspace==='compare'?[0]:focusIndex===null?Array.from({length:state.layout},(_,index)=>index):[focusIndex];
 const activeConfig=()=>configs()[state.active]||configs()[0];
@@ -235,15 +236,42 @@ function renderCharts(){
 }
 function updateNativeToolbar(){chartInstances.forEach((chart,index)=>chart.setToolbarVisible?.(index===state.active&&(!workspaceLayout||workspaceLayout.getState().layouts[state.workspace].panels.drawingToolbar)));}
 function selectChart(index){if(index===state.active)return;chartInstances[state.active]?.cancelDrawing?.();state.active=index;$$('[data-chart-index]').forEach(el=>{const i=Number(el.dataset.chartIndex);el.classList.toggle('selected',i===index);el.setAttribute('aria-label',`${assetById(configs()[i].assetId).name}图表${i===index?'，活动图':''}`);});chartInstances.forEach((c,i)=>c.update({tool:i===index?tool:'cursor'}));updateControls(true);updateNativeToolbar();dirty();}
-function selectAsset(id){const c=activeConfig();c.assetId=id;c.comparisons=c.comparisons.filter(x=>x!==id);dirty();renderCharts();closeDialog('symbol-dialog');}
+function selectAsset(id){const c=activeConfig(),asset=assetById(id);if(c.source!=='auto'&&!asset.sources?.some(s=>s.id===c.source))c.source='auto';c.assetId=id;c.comparisons=c.comparisons.filter(x=>x!==id);dirty();renderCharts();closeDialog('symbol-dialog');}
 function switchWorkspace(name){focusIndex=null;state.workspace=name;state.active=0;setTool('cursor');renderCharts();dirty();}
 function toggleFocus(index){if(state.workspace!=='global'||(focusIndex===null&&state.layout===1))return;focusIndex=focusIndex===null?index:null;state.active=index;renderCharts();}
 function setTool(name){tool=name;$$('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===tool));chartInstances.forEach((c,i)=>c.update({tool:i===state.active?tool:'cursor'}));$('#tool-hint').textContent=({cursor:'滚轮缩放 · 点击图表切换活动图',trend:'依次点击两个点绘制趋势线 · Esc 取消',horizontal:'点击价格位置绘制水平线 · Esc 取消',rect:'依次点击两个对角点绘制区域 · Esc 取消',measure:'依次点击起点与终点，测量涨跌幅'}[tool]||TOOL_CATALOG.find(t=>t.type===tool)?.labelZh||tool);}
 function showDialog(id){$( `#${id}`).showModal();}
 function closeDialog(id){$(`#${id}`).close();}
-function openSymbols(){filter='all';$('#symbol-search').value='';$$('[data-filter]').forEach(b=>b.classList.toggle('active',b.dataset.filter==='all'));$('#symbol-dialog-title').textContent=`选择市场 · ${state.active+1} 号图表`;renderSymbolResults();let add=$('#symbol-add-code');if(!add){add=document.createElement('div');add.id='symbol-add-code';$('#symbol-results').before(add);}mountSymbolEntry(add,false);showDialog('symbol-dialog');}
-function renderSymbolResults(){const query=$('#symbol-search').value.toLowerCase().trim();const groups={股票:['spx','hsi','sh'],商品:['gold','oil'],加密:['btc','eth'],外汇:['dxy']};const list=ASSETS.filter(a=>!a.unavailable&&(filter==='all'||groups[filter]?.includes(a.id)||({股票:/股|指数/,商品:/商品|贵金属|能源/,加密:/加密|crypto/i,外汇:/外汇|forex/i}[filter]?.test(a.market)))&&`${a.symbol} ${a.name} ${a.market}`.toLowerCase().includes(query));$('#symbol-results').innerHTML=list.length?list.map(a=>`<button class="symbol-result" data-select-asset="${a.id}">${assetIcon(a)}<span><b>${escapeHTML(a.name)}</b><small>${escapeHTML(a.symbol)} · ${escapeHTML(a.market)} · ${escapeHTML(a.exchange)}</small></span><span class="result-price">${formatPrice(a,a.price)}<small class="${tone(a.change)}">${sign(a.change)}</small></span></button>`).join(''):'<div class="no-results">未找到匹配品种。可搜索 SPX、黄金、BTC 或恒生。</div>';}
-function openComparison(){const c=activeConfig(),a=assetById(c.assetId);$('#compare-base').innerHTML=`主图品种<b>${escapeHTML(a.name)} · ${escapeHTML(a.symbol)}</b><div id="compare-add-symbol"></div>`;$('#compare-options').innerHTML=ASSETS.filter(x=>!x.unavailable&&x.id!==a.id).map(x=>`<label class="compare-option"><input type="checkbox" value="${x.id}" ${c.comparisons.includes(x.id)?'checked':''}/><span>${escapeHTML(x.name)}<small>${escapeHTML(x.symbol)} · ${escapeHTML(x.market)}</small></span></label>`).join('');mountSymbolEntry($('#compare-add-symbol'),true);updateComparisonCount();showDialog('compare-dialog');}
+let symbolPicker=null,comparisonPicker=null;
+function addComparisonAsset(item){
+ if(item.id===activeConfig().assetId)throw Error('该品种已是主图');
+ const existing=$('#compare-options input[value="'+item.id+'"]');
+ if(existing)existing.checked=true;
+ else $('#compare-options').insertAdjacentHTML('beforeend',`<label class="compare-option"><input type="checkbox" checked value="${item.id}"/><span>${escapeHTML(item.name)}<small>${escapeHTML(item.symbol)} · ${escapeHTML(item.exchange)}</small></span></label>`);
+ updateComparisonCount();
+}
+async function chooseSearchAsset(result,{signal},comparison){
+ const target=activeConfig(),dialog=$('#'+(comparison?'compare-dialog':'symbol-dialog'));let item=result.asset;
+ if(result.provider!=='local'){
+  await fetchBars(item.id,target.timeframe,{source:result.provider,limit:500});
+  signal.throwIfAborted();if(!dialog.open||target!==activeConfig())return;
+  item=rememberSearchAsset(item);
+ }
+ signal.throwIfAborted();if(!dialog.open||target!==activeConfig())return;
+ if(comparison){addComparisonAsset(item);return '已加入待叠加列表，点击应用保存。';}
+ selectAsset(item.id);
+}
+function openSymbols(){
+ symbolPicker?.destroy();$('#symbol-dialog-title').textContent=`选择市场 · ${state.active+1} 号图表`;
+ symbolPicker=mountSymbolSearch($('#symbol-search-panel'),{inputId:'symbol-search',getAssets:()=>ASSETS,onSelect:(result,context)=>chooseSearchAsset(result,context,false)});
+ mountSymbolEntry($('#symbol-add-code'),false);showDialog('symbol-dialog');symbolPicker.focus();
+}
+function openComparison(){
+ comparisonPicker?.destroy();const c=activeConfig(),a=assetById(c.assetId);$('#compare-base').textContent=`主图品种 ${a.name} · ${a.symbol}`;
+ $('#compare-options').innerHTML=ASSETS.filter(x=>!x.unavailable&&x.id!==a.id).map(x=>`<label class="compare-option"><input type="checkbox" value="${x.id}" ${c.comparisons.includes(x.id)?'checked':''}/><span>${escapeHTML(x.name)}<small>${escapeHTML(x.symbol)} · ${escapeHTML(x.market)}</small></span></label>`).join('');
+ comparisonPicker=mountSymbolSearch($('#compare-search-panel'),{inputId:'compare-search',getAssets:()=>ASSETS,exclude:()=>[a.id,...$$('#compare-options input:checked').map(i=>i.value)],onSelect:(result,context)=>chooseSearchAsset(result,context,true)});
+ mountSymbolEntry($('#compare-add-symbol'),true);updateComparisonCount();showDialog('compare-dialog');comparisonPicker.focus();
+}
 function updateComparisonCount(){const count=$$('#compare-options input:checked').length;$('#comparison-count').textContent=`已选 ${count} 个比较品种`;}
 function openAllTools(){
   const available=chartInstances[state.active].getToolCatalog();
@@ -477,7 +505,6 @@ document.addEventListener('click',e=>{
   if(b.dataset.loadHistory!=null){const i=Number(b.dataset.loadHistory);void loadChartHistory(i,chartInstances[i],configs()[i]);}
   if(b.dataset.rangeAi!=null){const i=Number(b.dataset.rangeAi);selectChart(i);setTool('airange');toast('在图上依次点击区间起点和终点，完成后自动分析；Esc 取消');}
   if(b.dataset.removeComparison){const c=configs()[Number(b.dataset.card)];c.comparisons=c.comparisons.filter(id=>id!==b.dataset.removeComparison);dirty();renderCharts();}
-  if(b.dataset.filter){filter=b.dataset.filter;$$('[data-filter]').forEach(x=>x.classList.toggle('active',x===b));renderSymbolResults();}
   if(b.dataset.bottom)showBottom(b.dataset.bottom);
   if(b.dataset.prompt!=null)runResearch(prompts[Number(b.dataset.prompt)].prompt);
   if(b.dataset.note!=null)openNote(Number(b.dataset.note));
@@ -508,7 +535,8 @@ document.addEventListener('click',e=>{
   if(b.dataset.researchTab)showResearchTab(b.dataset.researchTab);
 });
 document.addEventListener('click',e=>{if(!e.target.closest('.layout-picker')){$('#layout-menu').hidden=true;$('#layout-button').setAttribute('aria-expanded','false');}});
-$('#symbol-search').addEventListener('input',renderSymbolResults);
+$('#symbol-dialog').addEventListener('close',()=>{symbolPicker?.destroy();symbolPicker=null;});
+$('#compare-dialog').addEventListener('close',()=>{comparisonPicker?.destroy();comparisonPicker=null;});
 $('#compare-options').addEventListener('change',updateComparisonCount);
 $('#ai-form').addEventListener('submit',e=>{e.preventDefault();runResearch('统计当前工作区');});
 $('#ai-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!$('#send-research').disabled)runResearch(e.target.value);}});
@@ -572,7 +600,11 @@ $('#utility-dialog').addEventListener('close',()=>{utilityCleanup();utilityClean
 
 function mountSymbolEntry(container,comparison){
  container.className='settings-form symbol-code-entry';container.innerHTML=`<label>行情来源<select data-code-source><option value="tradingview">TradingView</option><option value="binance">Binance</option><option value="yahoo">Yahoo Finance</option></select></label><label>行情代码<input data-code-symbol placeholder="NASDAQ:AAPL / SOLUSDT / 0700.HK" aria-label="添加行情代码" /></label><button class="secondary-button" data-code-add>${comparison?'添加到叠加列表':'添加并切换主图'}</button><span data-code-status role="status"></span>`;
- const button=container.querySelector('[data-code-add]');button.onclick=async()=>{button.disabled=true;const status=container.querySelector('[data-code-status]');try{const item=publicAsset(container.querySelector('[data-code-source]').value,container.querySelector('[data-code-symbol]').value);status.textContent='正在核验真实行情…';await fetchBars(item.id,activeConfig().timeframe,{source:'auto',limit:500});ensureAsset(item.id);if(comparison){if(item.id===activeConfig().assetId)throw Error('该品种已是主图');if(!$('#compare-options input[value="'+item.id+'"]'))$('#compare-options').insertAdjacentHTML('beforeend',`<label class="compare-option"><input type="checkbox" checked value="${item.id}"/><span>${escapeHTML(item.name)}<small>${escapeHTML(item.exchange)}</small></span></label>`);else $('#compare-options input[value="'+item.id+'"]').checked=true;updateComparisonCount();status.textContent='已加入待叠加列表，点击应用保存。';}else selectAsset(item.id);}catch(e){status.textContent=e.message;}finally{button.disabled=false;}};
+ const button=container.querySelector('[data-code-add]');button.onclick=async()=>{
+  button.disabled=true;const status=container.querySelector('[data-code-status]'),dialog=container.closest('dialog'),controller=new AbortController(),cancel=()=>controller.abort();dialog.addEventListener('close',cancel,{once:true});
+  try{const provider=container.querySelector('[data-code-source]').value,item=publicAsset(provider,container.querySelector('[data-code-symbol]').value);status.textContent='正在核验真实行情…';const message=await chooseSearchAsset({asset:item,provider},{signal:controller.signal},comparison);if(!controller.signal.aborted)status.textContent=message||'已添加。';}
+  catch(e){if(!controller.signal.aborted)status.textContent=e.message;}finally{dialog.removeEventListener('close',cancel);button.disabled=false;}
+ };
 }
 function maybeLoadHistory(index,instance,c){
  if(!instance?.historyGesture||instance.historyBusy||instance.historyStopped)return;

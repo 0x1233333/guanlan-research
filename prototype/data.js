@@ -12,6 +12,7 @@ export const ASSETS = [
 ];
 export const MARKET_SOURCES=[{id:'auto',name:'自动来源'},{id:'tradingview',name:'TradingView'},{id:'binance',name:'Binance'},{id:'yahoo',name:'Yahoo'},{id:'eastmoney',name:'Eastmoney'}];
 const BUILTIN_IDS=new Set(ASSETS.map(a=>a.id)),CATALOG_STORAGE='research.terminal.catalog.v1';
+function saveCatalog(){try{(typeof document!=='undefined'?globalThis.localStorage:null)?.setItem(CATALOG_STORAGE,JSON.stringify({assets:ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)).map(({price,change,quoteTime,...a})=>a),sources:MARKET_SOURCES}));}catch{}}
 export function applyMarketCatalog(catalog){
   if(!catalog||!Array.isArray(catalog.assets)||!Array.isArray(catalog.sources))throw new Error('数据源目录响应无效');
   const incoming=new Set();
@@ -25,7 +26,7 @@ export function applyMarketCatalog(catalog){
   for(const a of ASSETS)if(!BUILTIN_IDS.has(a.id)&&!assetFromId(a.id)&&!incoming.has(a.id))a.unavailable=true;
   const sources=catalog.sources.filter(s=>s&&/^[-a-zA-Z0-9_]{1,128}$/.test(s.id)&&typeof s.name==='string').map(s=>({id:s.id,name:s.name.slice(0,100)}));
   MARKET_SOURCES.splice(0,MARKET_SOURCES.length,...sources);
-  try{(typeof document!=='undefined'?globalThis.localStorage:null)?.setItem(CATALOG_STORAGE,JSON.stringify({assets:ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)).map(({price,change,quoteTime,...a})=>a),sources}));}catch{}
+  saveCatalog();
   return catalog;
 }
 // Only identities/configuration are restored; quotes and candles always come from the gateway.
@@ -104,6 +105,13 @@ export function formatPrice(asset,value){const selected=typeof asset==='string'?
 export function formatTime(time){return Number.isFinite(time)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(time*1000)):'—';}
 
 export function ensureAsset(id){const existing=ASSETS.find(a=>a.id===id);if(existing)return existing;const item=assetFromId(id);if(item){ASSETS.push(item);return item;}return null;}
+export function rememberSearchAsset(value){
+  const identity=assetFromId(value?.id);if(!identity)throw Error('搜索结果的行情身份无效');
+  const item=ensureAsset(identity.id);
+  // Provider and symbol come from the portable identity, never from search HTML.
+  Object.assign(item,identity,...['name','market','exchange','currency'].map(key=>({[key]:typeof value[key]==='string'?value[key].slice(0,160):identity[key]})),{unavailable:false});
+  saveCatalog();return item;
+}
 export async function loadOlderBars(asset,timeframe,{source='auto',limit=500}={}){
  const key=marketKey(asset,timeframe,source),before=snapshots.get(key),generation=cacheGeneration;
  if(!before?.bars?.length)throw Error('请先加载当前行情');

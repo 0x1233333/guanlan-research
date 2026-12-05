@@ -7,6 +7,7 @@ import { fetchYahoo } from './market-data/yahoo.mjs';
 import { fetchEastmoney } from './market-data/eastmoney.mjs';
 import { fetchXPost } from './market-data/x-embed.mjs';
 import { customSources } from './market-data/custom-sources.mjs';
+import { symbolSearch } from './market-data/search.mjs';
 export { handleDataSourceRequest, customSources } from './market-data/custom-sources.mjs';
 export { setTradingViewSessionProvider } from './market-data/tradingview.mjs';
 export { catalog } from './market-data/catalog.mjs';
@@ -77,10 +78,11 @@ export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='au
 }
 function reply(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));}
 export async function handleMarketRequest(req,res,url){
-  if(!['/api/market/catalog','/api/market/bars','/api/embed/x-post'].includes(url.pathname))return false;
+  if(!['/api/market/catalog','/api/market/search','/api/market/bars','/api/embed/x-post'].includes(url.pathname))return false;
   if(req.method!=='GET'){reply(res,405,{ok:false,error:{code:'METHOD_NOT_ALLOWED',message:'仅支持 GET'}});return true;}
   try{
     if(url.pathname==='/api/market/catalog')reply(res,200,await getMarketCatalog());
+    else if(url.pathname==='/api/market/search')reply(res,200,await symbolSearch.search({query:url.searchParams.get('q')||'',source:url.searchParams.get('source')||'all',category:url.searchParams.get('category')||'all',limit:url.searchParams.get('limit')||50}));
     else if(url.pathname==='/api/embed/x-post')reply(res,200,await fetchXPost(url.searchParams.get('url')));
     else reply(res,200,await fetchMarketBars({asset:url.searchParams.get('asset'),timeframe:url.searchParams.get('timeframe')||'1h',limit:url.searchParams.get('limit')||160,source:url.searchParams.get('source')||'auto',allowProxy:url.searchParams.get('allowProxy')==='true',from:url.searchParams.get('from')??undefined,to:url.searchParams.get('to')??undefined}));
   }catch(error){reply(res,error.status||502,{ok:false,error:{code:error.code||'SOURCE_ERROR',message:error.message||'真实行情获取失败'},asset:url.searchParams.get('asset'),timeframe:url.searchParams.get('timeframe'),attempts:error.attempts||[]});}

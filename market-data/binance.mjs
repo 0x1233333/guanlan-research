@@ -10,7 +10,7 @@ export async function fetchBinance({ mapping, timeframe, limit, from, to }) {
     quote: { price:finite(ticker.lastPrice), change:finite(ticker.priceChange), changePercent:finite(ticker.priceChangePercent),time:Math.floor(finite(ticker.closeTime)/1000),timeMeaning:'quote',basis:'Binance 24 小时滚动统计（不是日线涨跌幅）' },
     delay:{status:'realtime',seconds:0,label:'Binance 官方现货市场数据 · 轮询'},
     limits:{maxBars:1000,history:'单次最多 1000 根；接口权重与速率受 Binance 限制',refreshSeconds:30},
-    warnings:['报价为 USDT，非 USD；24 小时滚动涨跌幅。'],
+    warnings:['报价币种以交易对为准；涨跌幅为 24 小时滚动统计，不是交易日涨跌幅。'],
     url:`https://www.binance.com/en/trade/${mapping.symbol.replace('USDT','_USDT')}?type=spot`,
     metadata:{timezone:'Etc/UTC',session:'24x7',sessionFormat:'hours',sessionDays:'1,2,3,4,5,6,7',volumeKind:'real'},
   };
