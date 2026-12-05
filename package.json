@@ -1,0 +1,32 @@
+{
+  "name": "guanlan-research-prototype",
+  "version": "0.6.0",
+  "license": "MIT",
+  "engines": {"node": ">=24.0.0"},
+  "private": true,
+  "type": "module",
+  "description": "多市场真实行情、绘图与研究终端",
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node build-prototype.mjs",
+    "check": "node check-syntax.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "sync:server": "node sync-server.mjs",
+    "web:account": "node scripts/configure-web-account.mjs",
+    "desktop:stage": "npm run build && node scripts/stage-desktop.mjs && npm run desktop:audit",
+    "desktop:dev": "npm run desktop:stage && electron release/app",
+    "desktop:mac": "npm run desktop:stage && electron-builder --config electron-builder.config.cjs --mac",
+    "desktop:win": "npm run desktop:stage && electron-builder --config electron-builder.config.cjs --win",
+    "desktop:audit": "node scripts/audit-distribution.mjs"
+  },
+  "dependencies": {
+    "@luxalgo/vela": "0.11.0",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.27.0",
+    "fake-indexeddb": "^6.2.4"
+  }
+}

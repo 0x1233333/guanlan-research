@@ -1,0 +1,103 @@
+/** Market identities only. Prices and candles are supplied by the local market gateway. */
+export const ASSETS = [
+  {id:'spx',symbol:'SPX',name:'标普 500',market:'美股指数',exchange:'S&P DJI',color:'#7b9cff',decimals:2,currency:'USD'},
+  {id:'gold',symbol:'XAUUSD',name:'现货黄金',market:'贵金属',exchange:'现货',color:'#d8b570',decimals:2,currency:'USD'},
+  {id:'btc',symbol:'BTCUSDT',name:'比特币',market:'加密资产',exchange:'Binance',color:'#ecac67',decimals:2,currency:'USDT'},
+  {id:'hsi',symbol:'HSI',name:'恒生指数',market:'港股指数',exchange:'HSI',color:'#65c8b2',decimals:2,currency:'HKD'},
+  {id:'sh',symbol:'CSI300',name:'沪深 300',market:'A 股指数',exchange:'中证指数',color:'#d593ad',decimals:2,currency:'CNY'},
+  {id:'oil',symbol:'WTI',name:'WTI 原油期货',market:'能源',exchange:'NYMEX',color:'#85b8cd',decimals:2,currency:'USD'},
+  {id:'dxy',symbol:'DXY',name:'美元指数',market:'外汇指数',exchange:'ICE',color:'#aea1e7',decimals:2,currency:'指数点'},
+  {id:'eth',symbol:'ETHUSDT',name:'以太坊',market:'加密资产',exchange:'Binance',color:'#94a9dd',decimals:2,currency:'USDT'},
+];
+export const MARKET_SOURCES=[{id:'auto',name:'自动来源'},{id:'tradingview',name:'TradingView'},{id:'binance',name:'Binance'},{id:'yahoo',name:'Yahoo'},{id:'eastmoney',name:'Eastmoney'}];
+const BUILTIN_IDS=new Set(ASSETS.map(a=>a.id)),CATALOG_STORAGE='research.terminal.catalog.v1';
+export function applyMarketCatalog(catalog){
+  if(!catalog||!Array.isArray(catalog.assets)||!Array.isArray(catalog.sources))throw new Error('数据源目录响应无效');
+  const incoming=new Set();
+  for(const a of catalog.assets){
+    if(!a||!/^[-a-zA-Z0-9_]{1,128}$/.test(a.id)||typeof a.symbol!=='string'||typeof a.name!=='string')continue;
+    incoming.add(a.id);const old=ASSETS.find(item=>item.id===a.id);
+    if(BUILTIN_IDS.has(a.id)){old.sources=a.sources;continue;}
+    const clean={id:a.id,symbol:a.symbol.slice(0,100),name:a.name.slice(0,100),market:String(a.market||'自定义市场').slice(0,100),exchange:String(a.exchange||'第三方').slice(0,100),color:/^#[0-9a-f]{6}$/i.test(a.color)?a.color:'#80a4e8',decimals:Number.isInteger(a.decimals)&&a.decimals>=0&&a.decimals<=12?a.decimals:2,currency:String(a.currency||'').slice(0,20),sources:a.sources,unavailable:false};
+    if(old)Object.assign(old,clean);else ASSETS.push(clean);
+  }
+  for(const a of ASSETS)if(!BUILTIN_IDS.has(a.id)&&!incoming.has(a.id))a.unavailable=true;
+  const sources=catalog.sources.filter(s=>s&&/^[-a-zA-Z0-9_]{1,128}$/.test(s.id)&&typeof s.name==='string').map(s=>({id:s.id,name:s.name.slice(0,100)}));
+  MARKET_SOURCES.splice(0,MARKET_SOURCES.length,...sources);
+  try{(typeof document!=='undefined'?globalThis.localStorage:null)?.setItem(CATALOG_STORAGE,JSON.stringify({assets:ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)).map(({price,change,quoteTime,...a})=>a),sources}));}catch{}
+  return catalog;
+}
+// Only identities/configuration are restored; quotes and candles always come from the gateway.
+try{const stored=JSON.parse((typeof document!=='undefined'?globalThis.localStorage:null)?.getItem(CATALOG_STORAGE));if(stored)applyMarketCatalog(stored);}catch{}
+export async function refreshMarketCatalog(){const r=await fetch('/api/market/catalog',{signal:AbortSignal.timeout(10000)}),catalog=await r.json();if(!r.ok||!catalog.ok)throw new Error(catalog.error?.message||'无法加载行情目录');return applyMarketCatalog(catalog);}
+let preferredSource='auto',cacheGeneration=0;
+const snapshots=new Map(), pending=new Map(), settledRequests=new Map(), quoteRequests=new Map();
+let requestSequence=0;
+let durableMarketStore=null;
+export async function restoreMarketCache(store){
+  durableMarketStore=store;
+  for(const entry of await store.all('market')){if(entry?.key&&entry.snapshot?.bars?.length)snapshots.set(entry.key,{...entry.snapshot,stale:true,error:'本机历史缓存，等待联网刷新'});}
+}
+export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteTime;}}
+export const setPreferredSource=value=>{preferredSource=String(value||'auto');};
+export const marketKey=(asset,timeframe,source=preferredSource)=>`${source}:${asset}:${timeframe}`;
+export const getSnapshot=(asset,timeframe,source=preferredSource)=>snapshots.get(marketKey(asset,timeframe,source));
+export const getBars=(asset,timeframe='1h',source=preferredSource)=>getSnapshot(asset,timeframe,source)?.bars||[];
+export function normalizeBars(values){
+  return [...new Map((Array.isArray(values)?values:[]).filter(b=>b&&['time','open','high','low','close'].every(k=>Number.isFinite(b[k]))&&b.time>0&&b.high>=Math.max(b.open,b.close)&&b.low<=Math.min(b.open,b.close)).map(b=>[b.time,{time:b.time,open:b.open,high:b.high,low:b.low,close:b.close,...(Number.isFinite(b.volume)&&b.volume>=0?{volume:b.volume}:{})}])).values()].sort((a,b)=>a.time-b.time);
+}
+function sameSeries(first,second){
+  // An unknown source is not evidence that two histories describe one instrument.
+  return typeof first?.id==='string'&&first.id.length>0&&typeof first.symbol==='string'&&first.symbol.length>0&&
+    first.id===second?.id&&first.symbol===second.symbol&&first.volumeKind===second.volumeKind&&first.volumeUnit===second.volumeUnit&&first.customRevision===second.customRevision;
+}
+export async function fetchBars(asset,timeframe='1h',{source=preferredSource,limit=500,force=false,from,to}={}){
+  const key=marketKey(asset,timeframe,source), previous=snapshots.get(key);
+  const historical=from!=null||to!=null;
+  if(!force&&!historical&&previous&&!previous.error&&previous.bars?.length>=Math.min(limit,previous.limits?.maxBars||limit)&&Date.now()-previous.receivedAt<Math.max(15,previous.limits?.refreshSeconds||30)*1000)return previous;
+  const requestKey=JSON.stringify([key,limit,from??null,to??null]);
+  if(pending.has(requestKey))return pending.get(requestKey);
+  const sequence=++requestSequence,generation=cacheGeneration;
+  // Start after pending.set, including synchronous failures such as file://.
+  const request=Promise.resolve().then(async()=>{
+    try{
+      if(globalThis.location?.protocol==='file:')throw new Error('真实行情需要本机服务。运行 npm start 后打开 http://127.0.0.1:4173/');
+      const params=new URLSearchParams({asset,timeframe,source,limit:String(limit)});if(from!=null)params.set('from',String(from));if(to!=null)params.set('to',String(to));
+      const response=await fetch(`/api/market/bars?${params}`,{signal:AbortSignal.timeout(60000)});
+      const result=await response.json();
+      if(generation!==cacheGeneration)throw new Error('行情配置已改变，请重新请求');
+      if(!response.ok||!result.ok)throw new Error(result.error?.message||`行情请求失败 (${response.status})`);
+      let bars=normalizeBars(result.bars);if(!bars.length)throw new Error('数据源未返回有效 K 线');
+      const snapshot={...result,bars,assetId:asset,timeframe,receivedAt:Date.now(),error:null,stale:false};
+      // A history/analysis response is a separate window. It must never replace
+      // the latest chart snapshot or advertise its quote as the current price.
+      if(historical)return snapshot;
+      if(sequence<(settledRequests.get(key)||0))return snapshots.get(key);
+      const current=snapshots.get(key);
+      if(current?.bars?.length>bars.length&&sameSeries(current.source,result.source)){
+        bars=normalizeBars([...current.bars,...bars]).slice(-current.bars.length);
+        snapshot.bars=bars;
+        if(result.coverage)snapshot.coverage={...result.coverage,from:bars[0].time,to:bars.at(-1).time,count:bars.length};
+      }
+      settledRequests.set(key,sequence);
+      snapshots.set(key,snapshot);
+      if(durableMarketStore)void durableMarketStore.write([{store:'market',key,value:{key,snapshot}}]).catch(()=>{});
+      const item=ASSETS.find(a=>a.id===asset),quote=result.quote;
+      if(item&&quote&&Number.isFinite(quote.price)&&Number.isFinite(quote.time)&&quote.time>0&&sequence>=(quoteRequests.get(asset)||0)&&(!Number.isFinite(item.quoteTime)||quote.time>=item.quoteTime)){
+        quoteRequests.set(asset,sequence);
+        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteTime:quote.time,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
+      }
+      return snapshot;
+    }catch(error){
+      if(generation===cacheGeneration&&!historical&&sequence>=(settledRequests.get(key)||0)){
+        const current=snapshots.get(key);
+        settledRequests.set(key,sequence);
+        snapshots.set(key,{...current,assetId:asset,timeframe,bars:current?.bars||[],error:error?.message||String(error),stale:Boolean(current?.bars?.length)});
+      }
+      throw error;
+    }
+  }).finally(()=>{if(pending.get(requestKey)===request)pending.delete(requestKey);});
+  pending.set(requestKey,request);return request;
+}
+export function formatPrice(asset,value){const selected=typeof asset==='string'?ASSETS.find(a=>a.id===asset):asset;if(value==null||value===''||!Number.isFinite(Number(value)))return '—';return new Intl.NumberFormat('en-US',{minimumFractionDigits:selected?.decimals??2,maximumFractionDigits:selected?.decimals??2}).format(Number(value));}
+export function formatTime(time){return Number.isFinite(time)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(time*1000)):'—';}

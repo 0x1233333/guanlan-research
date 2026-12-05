@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#10171f" />
+  <meta name="description" content="多市场图表、绘图工具和本地统计。" />
+  <title>多市场研究终端</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%237bd9b6'/%3E%3Cpath d='M8 27V14m8 17V9m8 16V15m8 12V7' stroke='%23131d24' stroke-width='3'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./layout.css" />
+  <link rel="stylesheet" href="./vela-host.css" />
+  <link rel="stylesheet" href="./vela-content-tools.css" />
+  <link rel="stylesheet" href="./settings.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="navigation" aria-label="主导航">
+      <a class="brand" href="./" aria-label="观澜工作台"><span class="brand-mark" data-icon="brand"></span><span><b>研究终端</b></span></a>
+      <div class="nav-section">工作空间</div>
+      <nav>
+        <button class="nav-item active" data-nav="terminal" aria-label="看盘工作台" title="看盘工作台"><span data-icon="terminal"></span><span>看盘工作台</span></button>
+        <button class="nav-item" data-nav="markets" aria-label="选择品种" title="选择品种"><span data-icon="globe"></span><span>选择品种</span></button>
+        <button class="nav-item" data-nav="research" aria-label="研究笔记" title="研究笔记"><span data-icon="spark"></span><span>研究笔记</span><span class="nav-count" id="note-count">0</span></button>
+
+        <button class="nav-item" data-nav="alerts"><span data-icon="bell"></span><span>价格告警</span><span id="alert-count" class="nav-count">0</span></button>
+      </nav>
+      <div class="nav-divider"></div>
+      <div class="nav-section">我的工作区</div>
+      <button class="workspace-nav selected" data-workspace="global"><i class="workspace-dot"></i><span>全球市场</span></button>
+      <button class="workspace-nav" data-workspace="compare"><i class="workspace-dot violet"></i><span>跨资产比较</span></button>
+      <button class="workspace-nav subtle" id="new-workspace" aria-label="切换工作区"><span data-icon="plus"></span><span>切换工作区</span></button>
+      <div class="nav-bottom"><div class="prototype-card"><span class="prototype-dot"></span>研究终端 <span>03</span></div><button class="nav-item" id="settings" aria-label="工作台设置" title="工作台设置"><span data-icon="settings"></span><span>工作台设置</span></button><div class="profile"><div class="avatar">F</div><span><b>个人工作空间</b><small>本地保存</small></span><span data-icon="chevron"></span></div></div>
+    </aside>
+    <main class="terminal">
+      <header class="workspace-header"><div class="workspace-tabs" role="tablist" aria-label="工作区"><button role="tab" aria-selected="true" class="workspace-tab active" data-workspace="global"><span data-icon="grid"></span>全球市场 <span class="tab-sub">4 charts</span></button><button role="tab" aria-selected="false" class="workspace-tab" data-workspace="compare"><span data-icon="layers"></span>跨资产比较</button><button class="icon-button" id="add-workspace-tab" aria-label="切换工作区" data-icon="plus"></button></div><div class="workspace-actions"><button class="demo-badge" id="refresh-market" title="刷新真实行情">刷新行情</button><button class="text-button" id="tv-account">TV 账户</button><button class="text-button" id="web-logout" hidden>退出登录</button><button class="text-button save-button" id="save-workspace" aria-label="保存工作区" title="保存工作区 · ⌘S"><span data-icon="save"></span><span>保存工作区</span></button><button class="icon-button" id="toggle-right" aria-label="收起研究侧栏" data-icon="panel"></button></div></header>
+      <div class="market-ribbon" id="market-ribbon" aria-label="市场快览"></div>
+      <div class="chart-toolbar">
+        <button class="symbol-picker" id="open-symbol"><span data-icon="search"></span><strong id="active-symbol">SPX</strong><span data-icon="chevron"></span></button>
+        <select id="active-source" aria-label="当前图表数据源"><option value="auto">自动来源</option><option value="tradingview">TradingView</option><option value="yahoo">Yahoo</option><option value="binance">Binance</option><option value="eastmoney">Eastmoney</option></select><div class="toolbar-separator"></div><div class="intervals" aria-label="图表周期"><button data-timeframe="1m">1m</button><button data-timeframe="5m">5m</button><button data-timeframe="15m">15m</button><button data-timeframe="30m">30m</button><button data-timeframe="1h" class="active">1H</button><button data-timeframe="4h">4H</button><button data-timeframe="1d">1D</button><button data-timeframe="1w">1W</button></div>
+        <div class="toolbar-separator"></div><button class="toolbar-button" id="open-comparison"><span data-icon="pluscircle"></span><span>叠加比较</span></button><button class="toolbar-button" id="indicator-toggle" aria-pressed="false"><span data-icon="indicator"></span><span>均线</span></button>
+        <div class="toolbar-spacer"></div><button class="toolbar-button sync-button active" id="sync-toggle" aria-pressed="true" title="同步各图十字光标"><span data-icon="link"></span><span>光标同步</span></button><div class="layout-picker"><button class="toolbar-button" id="layout-button" aria-expanded="false"><span data-icon="grid"></span><span id="layout-label">四图</span><span data-icon="chevron"></span></button><div class="popover layout-menu" id="layout-menu" hidden><button data-layout="1"><span data-icon="square"></span>单图聚焦</button><button data-layout="2"><span data-icon="columns"></span>双图并列</button><button data-layout="4"><span data-icon="grid"></span>四图工作台</button></div></div>
+      </div>
+      <div class="main-workspace">
+        <section class="chart-column" aria-label="多市场图表工作区">
+          <div class="chart-stage">
+            <div class="drawing-toolbar" role="toolbar" aria-label="绘图工具">
+              <button class="tool-button" id="all-drawing-tools" aria-label="全部绘图工具" title="全部绘图工具"><span data-icon="search"></span></button>
+              <button class="tool-button" id="drawing-objects" aria-label="绘图对象" title="绘图对象"><span data-icon="layers"></span></button>
+              <div class="drawing-bottom"><button class="tool-button" id="drawing-help" aria-label="绘图操作说明" title="绘图操作说明"><span data-icon="help"></span></button></div>
+            </div>
+            <div class="chart-area"><div class="compare-heading" id="compare-heading" hidden><div><h1>跨资产比较</h1></div><span class="normalization-badge">可视区起点 · 涨跌幅 %</span></div><div class="chart-grid" id="chart-grid"></div></div>
+          </div>
+          <div class="chart-footer"><div class="range-controls"><button data-range="1D">1D</button><button data-range="5D" class="active">5D</button><button data-range="1M">1M</button><button data-range="3M">3M</button><button data-range="ALL">全部</button></div><span id="tool-hint">滚轮缩放 · 点击图表切换活动图</span><span class="timezone">UTC+8</span></div>
+          <section class="bottom-panel" aria-label="研究面板"><header class="bottom-tabs"><button class="active" data-bottom="notes"><span data-icon="book"></span>研究笔记 <span id="notes-tab-count">0</span></button><button data-bottom="sources"><span data-icon="database"></span>数据来源</button><button class="collapse-panel icon-button" id="toggle-bottom" aria-label="收起观察面板" data-icon="chevron"></button></header><div id="bottom-content"></div></section>
+        </section>
+        <aside class="research-sidebar" id="research-sidebar" aria-label="市场列表和 AI 投研">
+          <section class="watchlist"><header><div class="section-title">市场列表 <span id="watch-count">8</span></div><button class="icon-button" id="watch-add" aria-label="选择品种" data-icon="plus"></button></header><div class="watchlist-labels"><span>品种 / 市场</span><span>最新价</span><span>涨跌幅</span></div><div id="watchlist-rows"></div><div class="watchlist-foot"><span class="status-dot"></span><span>等待真实行情</span><button id="view-all-markets">选择品种 <span data-icon="expand"></span></button></div></section>
+          <section class="ai-panel"><header><div class="section-title"><span class="ai-symbol" data-icon="spark"></span>研究</div><button class="icon-button" id="clear-research" aria-label="清除统计结果" title="清除统计结果" data-icon="refresh"></button></header><div class="ai-context"><span data-icon="layers"></span><span id="ai-context-label">基于当前 4 个市场 · 1H</span><span class="context-dot"></span></div><div class="research-tabs" role="tablist" aria-label="研究方式"><button data-research-tab="ai" role="tab" aria-selected="true">AI 投研</button><button data-research-tab="statistics" role="tab" aria-selected="false">行情统计</button></div><div id="ai-live-panel"></div><div id="ai-statistics-panel" hidden><div class="ai-scroll" id="ai-output"><div class="ai-welcome"><div class="prompt-list" id="prompt-list"></div></div></div><form class="ai-compose" id="ai-form"><label for="ai-input" class="sr-only">统计范围</label><textarea id="ai-input" hidden aria-hidden="true"></textarea><div class="compose-footer"><span><span data-icon="paperclip"></span>本地计算</span><button id="send-research" type="submit" aria-label="计算工作区统计"><span data-icon="spark"></span>计算统计</button></div></form></div></section>
+        </aside>
+      </div>
+      <footer class="statusbar"><div><span class="status-dot"></span>工作区就绪<span class="status-separator">/</span><span id="save-status">尚未保存</span><span class="status-separator">/</span><button id="offline-update" hidden>更新并重新加载</button><button id="sync-status" title="个人服务器同步设置">本机存储</button></div><div class="status-market"><a href="https://velacharts.dev" target="_blank" rel="noreferrer">Vela</a><i></i><span>UTC+8</span><i></i><span class="mint">本机行情</span><span class="status-separator">/</span><span>免费数据源</span></div></footer>
+    </main>
+  </div>
+  <dialog id="symbol-dialog" class="modal"><div class="modal-heading"><div><span class="eyebrow">MARKETS</span><h2 id="symbol-dialog-title">选择市场</h2></div><button class="icon-button" data-close="symbol-dialog" aria-label="关闭" data-icon="close"></button></div><div class="modal-search"><span data-icon="search"></span><input id="symbol-search" placeholder="搜索品种、代码或市场" autocomplete="off" aria-label="搜索品种" /><kbd>ESC</kbd></div><div class="market-filters" id="market-filters"><button class="active" data-filter="all">全部</button><button data-filter="股票">股票 / 指数</button><button data-filter="商品">大宗商品</button><button data-filter="加密">加密货币</button><button data-filter="外汇">外汇</button></div><div id="symbol-results"></div><div class="modal-foot">数据来源与延迟见各图状态栏。</div></dialog>
+  <dialog id="compare-dialog" class="modal"><div class="modal-heading"><div><span class="eyebrow">COMPARE MARKETS</span><h2>叠加比较</h2></div><button class="icon-button" data-close="compare-dialog" aria-label="关闭" data-icon="close"></button></div><p class="dialog-description">在同一张图中比较多个市场，以各品种可视区首个收盘价归一化为 0%。</p><div class="compare-base" id="compare-base"></div><div id="compare-options"></div><div class="dialog-actions"><span id="comparison-count"></span><button class="primary-button" id="apply-comparison">应用到当前图表</button></div></dialog>
+  <dialog id="utility-dialog" class="modal"><div class="modal-heading"><div><span class="eyebrow" id="utility-eyebrow">WORKSPACE</span><h2 id="utility-title">工作台</h2></div><button class="icon-button" data-close="utility-dialog" aria-label="关闭" data-icon="close"></button></div><div id="utility-content"></div></dialog>
+  <div class="toast" role="status" aria-live="polite" id="toast" hidden></div>
+  <script src="./vendor/vela.global.min.js"></script>
+  <script src="./vendor/vela-zh-cn.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

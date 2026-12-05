@@ -1,0 +1,17 @@
+# Third-party notices
+
+Original Guanlan Research code is licensed under the MIT License in `LICENSE`.
+Third-party components retain their own licenses; the project license does not
+relicense them or grant rights to third-party market data.
+
+| Component | License | Included notices |
+| --- | --- | --- |
+| Vela 0.11.0, LuxAlgo | Apache-2.0; retain upstream attribution requirements | `prototype/vendor/VELA-LICENSE.txt`, `prototype/vendor/VELA-NOTICE.txt` |
+| ws 8.23.1 | MIT | `node_modules/ws/LICENSE`; `WS-LICENSE.txt` in desktop bundles |
+| Electron 45.6.1 and Chromium | MIT and upstream component licenses | `LICENSE.electron.txt`, `LICENSES.chromium.html` in desktop distributions |
+
+Vela's visible chart attribution is retained. The bundled Vela build also
+includes the original tools implemented in this repository. EzyView, DMCharts,
+OpenChart and OpenMarket informed product research and interaction design;
+their trademarks, proprietary assets and application distributions are not
+relicensed or included by this license.

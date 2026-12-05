@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mountAIResearch} from '../prototype/ai-research.js';
+import {mountAISettings} from '../prototype/ai-settings.js';
+
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
+const settings={provider:'codex',timeoutSeconds:120,codex:{model:'codex-real'},antigravity:{model:'agy-real',effort:'low'},api:{model:'api-real',baseUrl:'https://api.example.test/v1',format:'responses',hasKey:false}};
+const json=value=>new Response(JSON.stringify({ok:true,...value}),{headers:{'content-type':'application/json'}});
+class Element{
+  value='';disabled=false;hidden=false;textContent='';dataset={};children=[];listeners=new Map();
+  addEventListener(name,fn){this.listeners.set(name,fn);}
+  async fire(name){return this.listeners.get(name)?.({target:this});}
+  replaceChildren(...children){this.children=children;this.value=children[0]?.value||'';}
+  add(child){this.children.push(child);}
+}
+function dom(t){
+  const original=globalThis.Option;globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;}};t.after(()=>{if(original===undefined)delete globalThis.Option;else globalThis.Option=original;});
+  const nodes=new Map(),root={innerHTML:'',querySelector(selector){if(!nodes.has(selector))nodes.set(selector,new Element());return nodes.get(selector);},replaceChildren(){this.cleared=true;}};
+  const container={attachShadow(){this.shadowRoot=root;return root;}};return {container,$:name=>root.querySelector(`[data-${name}]`)};
+}
+function connected(id){return {available:true,authenticated:true,models:[{id:`${id}-real`,name:`${id} actual model`}]};}
+
+test('switching providers immediately clears the old model and ignores late discovery responses',async t=>{
+  const {container,$}=dom(t),codex=defer(),agy=defer();
+  t.mock.method(globalThis,'fetch',url=>url.endsWith('/settings')?Promise.resolve(json({settings})):url.includes('/codex/')?codex.promise:agy.promise);
+  const panel=mountAIResearch(container);t.after(()=>panel.destroy());await flush();
+  $('model').value='old-codex';$('provider').value='antigravity';await $('provider').fire('change');
+  assert.equal($('model').value,'');assert.equal($('run').disabled,true);assert.equal($('model').disabled,true);
+  agy.resolve(json({status:connected('agy')}));await flush();assert.equal($('model').value,'agy-real');assert.equal($('run').disabled,false);
+  const message=$('status').textContent;codex.resolve(json({status:connected('codex')}));await flush();assert.equal($('model').value,'agy-real');assert.equal($('status').textContent,message);
+});
+
+test('a discovery failure leaves no old-provider model available and cannot submit a job',async t=>{
+  const {container,$}=dom(t);let posts=0;
+  t.mock.method(globalThis,'fetch',(url,options)=>{if(url.endsWith('/settings'))return Promise.resolve(json({settings}));if(url.includes('/codex/'))return Promise.resolve(json({status:connected('codex')}));if(url.includes('/antigravity/'))return Promise.reject(Error('offline'));posts++;return Promise.resolve(json({}));});
+  const panel=mountAIResearch(container);t.after(()=>panel.destroy());await flush();$('provider').value='antigravity';await $('provider').fire('change');await flush();
+  assert.equal($('model').value,'');assert.equal($('run').disabled,true);assert.match($('status').textContent,/offline/);$('prompt').value='Question';await $('run').fire('click');assert.equal(posts,0);
+});
+
+test('research captures provider/model before context loading and clears old output while running',async t=>{
+  const {container,$}=dom(t),context=defer();let submitted,saved;
+  t.mock.method(globalThis,'fetch',(url,options)=>{if(url.endsWith('/settings'))return Promise.resolve(json({settings:{...settings,provider:'antigravity'}}));if(url.includes('/status'))return Promise.resolve(json({status:connected('agy')}));if(url.endsWith('/jobs')){submitted=JSON.parse(options.body);return Promise.resolve(json({job:{id:'job-1',state:'running'}}));}return Promise.resolve(json({job:{state:'completed',result:{provider:'antigravity',model:'agy-real',text:'actual new response',generatedAt:'2026-12-04T17:00:00Z'}}}));});
+  const panel=mountAIResearch(container,{getContext:()=>context.promise,onSave:value=>saved=value});t.after(()=>panel.destroy());await flush();
+  $('answer').textContent='old response';$('meta').hidden=false;$('prompt').value='Captured question';const run=$('run').fire('click');
+  assert.equal($('answer').textContent,'');assert.equal($('meta').hidden,true);assert.equal($('provider').disabled,true);assert.equal($('model').disabled,true);assert.equal($('cancel').hidden,false);
+  // A programmatic UI/config update must not change an admitted request either.
+  $('provider').value='codex';$('model').value='wrong-model';$('prompt').value='changed';
+  context.resolve({timeframe:'1h',snapshots:{btc:{source:{name:'Verified provider',symbol:'BTC'},asOf:1700000000}}});await run;
+  assert.equal(submitted.provider,'antigravity');assert.equal(submitted.model,'agy-real');assert.equal(submitted.prompt,'Captured question');assert.equal($('answer').textContent,'actual new response');
+  await $('save').fire('click');assert.equal(saved.body,'actual new response');assert.equal(saved.question,'Captured question');assert.equal(saved.sources[0].label,'Verified provider');
+});
+
+test('cancelling while context is loading prevents a later AI submission',async t=>{
+  const {container,$}=dom(t),context=defer();let posts=0,signal;
+  t.mock.method(globalThis,'fetch',(url,options)=>{if(options.method==='POST')posts++;return Promise.resolve(url.endsWith('/settings')?json({settings}):json({status:connected('codex')}));});
+  const panel=mountAIResearch(container,{getContext:options=>{signal=options.signal;return context.promise;}});t.after(()=>panel.destroy());await flush();$('prompt').value='Question';const run=$('run').fire('click');assert.equal($('cancel').hidden,false);
+  await $('cancel').fire('click');assert.equal(signal.aborted,true);context.resolve({snapshots:{}});await run;assert.equal(posts,0);assert.match($('status').textContent,/取消/);
+});
+
+test('destroying during an in-flight create request cancels the admitted backend job once its ID arrives',async t=>{
+  const {container,$}=dom(t),create=defer();const cancelled=[];
+  t.mock.method(globalThis,'fetch',(url,options)=>{if(options.method==='DELETE'){cancelled.push(url);return Promise.resolve(json({job:{state:'cancelled'}}));}if(options.method==='POST')return create.promise;return Promise.resolve(url.endsWith('/settings')?json({settings}):json({status:connected('codex')}));});
+  const panel=mountAIResearch(container,{getContext:()=>({})});await flush();$('prompt').value='Question';const run=$('run').fire('click');await flush();panel.destroy();create.resolve(json({job:{id:'late-job'}}));await run;assert.deepEqual(cancelled,['/api/ai/jobs/late-job']);
+});
+
+test('saving a result admits one write, disables repeat saves, and permits retry after failure',async t=>{
+  const {container,$}=dom(t),save=defer();let writes=0;
+  t.mock.method(globalThis,'fetch',(url,options)=>Promise.resolve(url.endsWith('/settings')?json({settings}):url.includes('/status')?json({status:connected('codex')}):options.method==='POST'?json({job:{id:'save-job'}}):json({job:{state:'completed',result:{text:'Saved answer',provider:'codex',model:'codex-real',generatedAt:'2026-12-04T17:00:00Z'}}})));
+  const panel=mountAIResearch(container,{onSave:()=>{writes++;return writes===1?save.promise:Promise.resolve();}});t.after(()=>panel.destroy());await flush();$('prompt').value='Question';await $('run').fire('click');
+  const first=$('save').fire('click');await $('save').fire('click');assert.equal(writes,1);assert.equal($('save').disabled,true);
+  save.reject(Error('temporary save error'));await first;assert.equal($('save').disabled,false);await $('save').fire('click');assert.equal(writes,2);assert.equal($('save').disabled,true);await $('save').fire('click');assert.equal(writes,2);
+});
+
+test('settings lock provider and API edits during discovery and ignore stale provider responses',async t=>{
+  const {container,$}=dom(t),status=defer();
+  t.mock.method(globalThis,'fetch',url=>url.endsWith('/settings')?Promise.resolve(json({settings})):status.promise);
+  const panel=mountAISettings(container);t.after(()=>panel.destroy());await flush();assert.equal($('provider').disabled,true);assert.equal($('format').disabled,true);assert.equal($('test').disabled,true);
+  // A programmatic change also invalidates an earlier status request.
+  $('provider').value='api';await $('provider').fire('change');status.resolve(json({status:connected('codex')}));await flush();
+  assert.equal($('model-select').value,'api-real');assert.equal($('model-select').children.some(item=>item.value==='codex-real'),false);assert.match($('status').textContent,/尚未检查/);assert.equal($('provider').disabled,false);
+});
+
+test('closing settings while discovery is pending prevents a late connection update',async t=>{
+  const {container,$}=dom(t),status=defer();
+  t.mock.method(globalThis,'fetch',url=>url.endsWith('/settings')?Promise.resolve(json({settings})):status.promise);
+  const panel=mountAISettings(container);await flush();const previous=$('status').textContent;panel.destroy();status.resolve(json({status:connected('codex')}));await flush();assert.equal($('status').textContent,previous);
+});

@@ -1,0 +1,43 @@
+import { readFile, writeFile, mkdir, copyFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const source = path.join(root, 'prototype');
+const vela = path.join(root, 'node_modules/@luxalgo/vela');
+await mkdir(path.join(source, 'vendor'), {recursive:true});
+for (const [from,to] of [['LICENSE','VELA-LICENSE.txt'],['NOTICE','VELA-NOTICE.txt']]) await copyFile(path.join(vela,from),path.join(source,'vendor',to));
+await build({stdin:{contents:`import * as core from '@luxalgo/vela'; import * as plugin from '@luxalgo/vela/plugin'; import * as workspace from '@luxalgo/vela/workspace';
+import {registerExtraDrawingTools,EXTRA_TOOL_CATALOG} from './prototype/vela-extra-tools.js';
+import {registerContentTools,installContentTools,CONTENT_TOOL_CATALOG} from './prototype/vela-content-tools.js';
+import {registerAnalysisTools,installAnalysisData,ANALYSIS_TOOL_CATALOG} from './prototype/vela-analysis-tools.js';
+import {registerAlertTool,ALERT_TOOL_CATALOG} from './prototype/vela-alert-tool.js';
+globalThis.Vela={...core,...plugin,...workspace}; registerExtraDrawingTools();registerContentTools();registerAnalysisTools();registerAlertTool();
+globalThis.VelaExtras={catalog:[...EXTRA_TOOL_CATALOG,...CONTENT_TOOL_CATALOG,...ANALYSIS_TOOL_CATALOG,...ALERT_TOOL_CATALOG],remaining:[]};
+globalThis.VelaContent={installContentTools};globalThis.VelaAnalysis={installAnalysisData};`,resolveDir:root,loader:'js'},bundle:true,minify:true,format:'iife',target:'es2022',outfile:path.join(source,'vendor/vela.global.min.js'),legalComments:'inline'});
+const locale = await readFile(path.join(vela,'dist/locales/zh-Hans.js'),'utf8');
+await writeFile(path.join(source,'vendor/vela-zh-cn.js'),`(() => {\n${locale.replace(/export \{ zh_Hans_default2 as default \};/, 'globalThis.Vela.registerLocale(zhHans);')}\n})();`);
+const catalog = JSON.parse(await readFile(path.join(root,'docs/dmcharts-drawing-catalog.json'),'utf8'));
+await writeFile(path.join(source,'tool-catalog.js'),`// Verified against @luxalgo/vela 0.11.0; see docs/dmcharts-drawing-catalog.json.\nexport const TOOL_CATALOG = ${JSON.stringify(catalog.coreTools.map(({type,label,labelZh,group,groupZh})=>({type,label,labelZh,group,groupZh})))};\n`);
+let html = await readFile(path.join(source,'index.html'),'utf8');
+for (const name of ['style.css','layout.css','vela-host.css','vela-content-tools.css','settings.css']) {const css=await readFile(path.join(source,name),'utf8');html=html.replace(`<link rel="stylesheet" href="./${name}" />`,()=>`<style>${css}</style>`);}
+for (const name of ['vela.global.min.js','vela-zh-cn.js']) {const js=await readFile(path.join(source,'vendor',name),'utf8');html=html.replace(`<script src="./vendor/${name}"></script>`,()=>`<script>${js.replace(/<\/script/gi,'<\\/script')}</script>`);}
+const result=await build({entryPoints:[path.join(source,'app.js')],bundle:true,write:false,format:'iife',target:'es2022'});
+html=html.replace('<script type="module" src="./app.js"></script>',()=>`<script>${result.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')}</script>`).replace('href="./" aria-label="观澜工作台"','href="#" aria-label="观澜工作台"');
+const notice=await readFile(path.join(vela,'NOTICE'),'utf8');const license=await readFile(path.join(vela,'LICENSE'),'utf8');
+html=html.replace('</body>',()=>`<!-- Bundled third-party license and attribution --><template id="vela-license">${license.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</template><template id="vela-notice">${notice}</template></body>`);
+const output=path.join(root,'观澜工作台原型.html');await writeFile(output,html);console.log(`已生成：${output}`);
+
+const offlineFiles=[];
+async function collect(directory,prefix=''){for(const item of await readdir(directory,{withFileTypes:true})){const rel=`${prefix}${item.name}`;if(item.isDirectory())await collect(path.join(directory,item.name),`${rel}/`);else if(/\.(js|css|html|svg)$/.test(item.name)&&item.name!=='sw.js'&&!item.name.startsWith('web-login.'))offlineFiles.push(rel);}}
+await collect(source);
+const hash=createHash('sha256');for(const file of offlineFiles.sort())hash.update(await readFile(path.join(source,file)));
+const cacheName=`guanlan-app-${hash.digest('hex').slice(0,16)}`;
+await writeFile(path.join(source,'sw.js'),`const CACHE=${JSON.stringify(cacheName)},FILES=${JSON.stringify(offlineFiles.map(f=>'./'+f))};
+self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES))));
+self.addEventListener('message',event=>{if(event.data?.type==='ACTIVATE')self.skipWaiting();});
+self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('guanlan-app-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(event.request.method!=='GET'||url.origin!==self.location.origin||url.pathname.includes('/api/')||url.pathname==='/login'||url.pathname.startsWith('/web-login.'))return;event.respondWith(caches.open(CACHE).then(async cache=>{const navigate=event.request.mode==='navigate',key=navigate?'./index.html':event.request;const saved=await cache.match(key);if(navigate){try{return await fetch(event.request);}catch{if(saved)return saved;throw Error('Offline page unavailable');}}return saved||fetch(event.request);}));});
+`);
