@@ -2,11 +2,15 @@
 
 ## 0.9.0 — 2026-12-07
 
+具体缺陷修复、六份功能补丁合并说明和在线实测结果见 [0.9.0 详细更新说明](docs/release-0.9.0.md)。
+
+- 在线 Web 已实际验证原登录保留、Windows 网页登录、TV 保存会话恢复、Binance/TV 真实行情、绘图刷新及跨周期保存、Mac/Windows 跨设备同步、离线笔记自动补传与双向编辑。临时验收内容和测试登录已清理，原有资料及冲突保留。
+
 - 将当前已修复的 Web 功能更新到 macOS（Apple Silicon / Intel）和 Windows x64 桌面包：十四项周期列表、跨周期绘图与指标、第三方远程搜索、AI 新闻原文与图上标记、自选分组、收藏工具栏、快捷告警、实时推送及详情图标防闪烁。
 - 启动时最大化普通窗口，不自动进入 macOS 独立空间全屏。
 - 加载页面前注销应用来源的旧 Service Worker、清理 Cache Storage；保留 IndexedDB、localStorage、Cookie 和资料目录。修复桌面自定义协议不被 Cache API 接受的问题。
 - 桌面后端入口只在存在 Electron 通信端口时安装验证窗口桥接；源码及打包后的后端均已通过独立 Node 启动检查。
-- 402 项自动测试通过；实际 App 重启、缓存更新与资料保留、各格式分发包一致性和个人凭据排除检查见 [桌面验收](docs/desktop-build.md)。源码及七种桌面分发包同步发布到 [v0.9.0 Release](https://github.com/Felix-Theodore-Zeng/guanlan-research/releases/tag/v0.9.0)，附源码 ZIP、MIT 许可证、使用说明与 SHA-256 校验和；本次发布不改变个人服务器部署。
+- 402 项自动测试通过；实际 App 重启、缓存更新与资料保留、各格式分发包一致性和个人凭据排除检查见 [桌面验收](docs/desktop-build.md)。源码及七种桌面分发包同步发布到 [v0.9.0 Release](https://github.com/Felix-Theodore-Zeng/guanlan-research/releases/tag/v0.9.0)，附源码 ZIP、MIT 许可证、使用说明与 SHA-256 校验和；在线 Web 随后同步更新至同一发布源码，保留既有账户、TradingView 会话、绘图和笔记。
 
 ## Web 更新（2026-12-07）
 

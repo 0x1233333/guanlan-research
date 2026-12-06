@@ -2,7 +2,7 @@
 
 面向个人的多市场看盘、技术分析、笔记和 AI 研究终端。支持 macOS、Windows 本地应用，以及部署到个人服务器的 Web 版。项目自身代码采用 [MIT 许可证](LICENSE)，第三方依赖保留各自许可证及署名，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
-[下载 0.9.0](https://github.com/Felix-Theodore-Zeng/guanlan-research/releases/tag/v0.9.0) · [更新记录](CHANGELOG.md) · [部署 Web 版](docs/web-deployment.md) · [桌面构建](docs/desktop-build.md) · [个人同步](docs/personal-sync.md)
+[下载 0.9.0](https://github.com/Felix-Theodore-Zeng/guanlan-research/releases/tag/v0.9.0) · [更新记录](CHANGELOG.md) · [0.9.0 修复与功能说明](docs/release-0.9.0.md) · [部署 Web 版](docs/web-deployment.md) · [桌面构建](docs/desktop-build.md) · [个人同步](docs/personal-sync.md)
 
 ## 功能
 
@@ -23,7 +23,7 @@
 
 应用布局参考 EzyView，绘图工具对照 DMCharts，账户与 AI 接入参考修复版 OpenChart 后独立实现。图表引擎使用 Vela 0.11.0，并保留可见署名。没有包含这些产品的账户、安装包或未确认许可的私有应用源码。
 
-当前版本已完成[缺陷与六份补丁逐项复核](docs/local-web-review-2026-12-06.md)：跨周期共享绘图及指标、刷新保留视口、收藏工具栏、自选分组与同步、月／年线、实时报价推送、快捷告警与 PWA 离线缓存；并已增加[第三方 API 远程品种搜索](docs/custom-data-sources.md#远程品种搜索)与[AI 区间新闻标记](docs/range-news-analysis.md)。0.9.0 桌面包包含上述最新 Web 功能及十四项周期列表、图标防闪烁修复。
+当前版本已完成[缺陷与六份补丁逐项复核](docs/local-web-review-2026-12-06.md)：跨周期共享绘图及指标、刷新保留视口、收藏工具栏、自选分组与同步、月／年线、实时报价推送、快捷告警与 PWA 离线缓存；并已增加[第三方 API 远程品种搜索](docs/custom-data-sources.md#远程品种搜索)与[AI 区间新闻标记](docs/range-news-analysis.md)。0.9.0 桌面包与在线 Web 均包含上述最新 Web 功能及十四项周期列表、图标防闪烁修复。缺陷修复前后行为、六份补丁的合并范围和在线实测结果见 [0.9.0 详细更新说明](docs/release-0.9.0.md)。
 
 0.9.0 桌面版启动自动最大化，升级时清理旧页面缓存并保留个人资料；后端支持独立启动。源码及 macOS、Windows 分发文件见 [v0.9.0 Release](https://github.com/Felix-Theodore-Zeng/guanlan-research/releases/tag/v0.9.0)。操作步骤见 [看盘与区间研究](docs/web-analysis-update.md)，验证范围见 [桌面版说明](docs/desktop-build.md)。
 
@@ -71,7 +71,7 @@ npm test
 npm run build
 ```
 
-0.9.0 的 402 项测试通过，覆盖行情校验、绘图扩展、保存恢复、同步冲突、TV 登录生命周期、AI 接口、Web 登录/退出/限流和跨站拒绝。Mac arm64 与 Windows 11 已执行真实启动、行情与持久化检查；Intel Mac 包通过 Rosetta 验证。七种桌面分发格式的核心文件一致；源码和分发包已检查个人凭据。测试资料不随公开仓库发布，具体边界见[桌面验收](docs/desktop-build.md#090-更新与验证)。
+0.9.0 的 402 项测试通过，覆盖行情校验、绘图扩展、保存恢复、同步冲突、TV 登录生命周期、AI 接口、Web 登录/退出/限流和跨站拒绝。Mac arm64 与 Windows 11 已执行真实启动、行情与持久化检查；Intel Mac 包通过 Rosetta 验证。在线 Web 已验证原登录会话与 TradingView 恢复、真实行情、Mac 与真实 Windows 间的绘图保存和同步、离线笔记补传与双向编辑；升级保留原有账户、绘图和笔记。七种桌面分发格式的核心文件一致；源码和分发包已检查个人凭据。测试资料不随公开仓库发布，具体边界见[桌面验收](docs/desktop-build.md#090-更新与验证)。
 
 - 当前以看盘与研究为主，尚未接入交易下单。
 - 支持 TradingView / Binance 报价推送；真实 K 线按来源轮询更新。可在数据源设置中调整刷新间隔（5–300 秒，Yahoo 至少 60 秒）；此前发布的 0.8.0 仍使用原轮询策略。来源可能延迟或限制历史深度，报价推送不等于逐笔成交。历史每批请求 500 根、每图最多 50,000 根；免费源的分钟历史和账户权限限制仍然适用。
