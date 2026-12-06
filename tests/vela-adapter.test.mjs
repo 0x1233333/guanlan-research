@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { MultiProviderFeed, DataControl, drawingTypes, createDrawing } from '@luxalgo/vela';
 import * as pluginSDK from '@luxalgo/vela/plugin';
 import { ChartSurface, createCalendarComparisonIndicator, createCalendarComparisonLayer } from '../prototype/vela-adapter.js';
+import { assetFromId, publicAsset } from '../prototype/market-symbols.js';
 import { registerExtraDrawingTools } from '../prototype/vela-extra-tools.js';
 import { registerContentTools } from '../prototype/vela-content-tools.js';
 import { registerAnalysisTools } from '../prototype/vela-analysis-tools.js';
@@ -323,8 +324,32 @@ test('analysis bridge keeps source identity, actual granularity and unknown / ti
   } finally { if (original === undefined) delete globalThis.VelaAnalysis; else globalThis.VelaAnalysis = original; }
 });
 
+test('comparison sources reuse only matching legacy snapshots and prefer the current provider cache', () => {
+  const source = readFileSync(new URL('../prototype/app.js', import.meta.url), 'utf8');
+  const helpers = source.slice(source.indexOf('function comparisonSource('), source.indexOf('function updateComparisonStatus('));
+  const asset = publicAsset('yahoo', '600000.SS');
+  const caches = new Map();
+  const context = vm.createContext({ assetFromId, getSnapshot: (_id, _tf, provider) => caches.get(provider) });
+  const comparison = vm.runInContext(helpers + '\n({comparisonSource,comparisonSnapshot})', context);
+  const legacy = { bars: [1], source: { id: 'yahoo', symbol: '600000.SS' } };
+  assert.equal(comparison.comparisonSource(asset.id), 'yahoo');
+  caches.set('auto', { ...legacy, source: { id: 'yahoo', symbol: '000001.SZ' } });
+  assert.equal(comparison.comparisonSnapshot(asset.id, '1d'), undefined);
+  caches.set('auto', { ...legacy, source: { ...legacy.source, proxy: true } });
+  assert.equal(comparison.comparisonSnapshot(asset.id, '1d'), undefined);
+  caches.set('auto', legacy);
+  assert.equal(comparison.comparisonSnapshot(asset.id, '1d').bars, legacy.bars);
+  assert.equal(comparison.comparisonSnapshot(asset.id, '1d').stale, true);
+  const current = { ...legacy, bars: [2] };
+  caches.set('yahoo', current);
+  assert.equal(comparison.comparisonSnapshot(asset.id, '1d'), current);
+  assert.equal(comparison.comparisonSource('custom_asset'), 'auto');
+  assert.equal(comparison.comparisonSnapshot('custom_asset', '1d'), legacy);
+});
+
 test('app rebuild captures stable persistence keys and preserves native state / viewport', () => {
   const source = readFileSync(new URL('../prototype/app.js', import.meta.url), 'utf8');
+  const comparisonHelpers = source.slice(source.indexOf('function comparisonSource('), source.indexOf('function updateComparisonStatus('));
   const functionSource = source.slice(source.indexOf('function renderCharts(){'), source.indexOf('function updateNativeToolbar(){'));
   const created = [], nodes = new Map(), loadedCards = [], providerRequests = [];
   let dirtyCalls = 0;
@@ -348,8 +373,8 @@ test('app rebuild captures stable persistence keys and preserves native state / 
   }
   const state = { workspace: 'global', active: 0, layout: 1, sync: false, global: [{ assetId: 'spx', timeframe: '1h', source: 'tradingview', comparisons: [], showMA: false }], compare: [{ assetId: 'gold', timeframe: '1h', comparisons: [], showMA: false }], drawings: {}, nativeStates: {} };
   const snapshot = { bars: [], source: { id: 'tradingview', volumeKind: null } };
-  const context = vm.createContext({ state, personalSync:null, updateCardFeed(){}, drawingScope:(asset,tf,source)=>`${asset}:${tf}:${source}`, supportedTimeframes:()=>['1h'], chartInstances: [], ChartSurface: Surface, visibleIndices: () => [0], configs: () => state[state.workspace], drawingKey: index => `${state.workspace}:${index}:${state[state.workspace][index].assetId}:1h`, $: node, cardMarkup: () => '', assetById: id => ({ id, name: id }), getBars: () => snapshot.bars, getSnapshot: () => snapshot, loadProviderBars: (...args) => providerRequests.push(args), loadChartData: (...args) => loadedCards.push(args), installChartAlerts() {}, tool: 'cursor', magnet: false, focusIndex: null, workspaceLayout: null, dirty: () => dirtyCalls++, updateControls() {}, updateRangeControls() {}, updateNativeToolbar() {}, selectChart() {}, TOOL_CATALOG: [] });
-  const render = vm.runInContext(`(${functionSource})`, context);
+  const context = vm.createContext({ state, assetFromId, personalSync:null, updateCardFeed(){}, drawingScope:(asset,tf,source)=>`${asset}:${tf}:${source}`, supportedTimeframes:()=>['1h'], chartInstances: [], ChartSurface: Surface, visibleIndices: () => [0], configs: () => state[state.workspace], drawingKey: index => `${state.workspace}:${index}:${state[state.workspace][index].assetId}:1h`, $: node, cardMarkup: () => '', assetById: id => ({ id, name: id }), getBars: () => snapshot.bars, getSnapshot: () => snapshot, loadProviderBars: (...args) => providerRequests.push(args), loadChartData: (...args) => loadedCards.push(args), installChartAlerts() {}, tool: 'cursor', magnet: false, focusIndex: null, workspaceLayout: null, dirty: () => dirtyCalls++, updateControls() {}, updateRangeControls() {}, updateNativeToolbar() {}, selectChart() {}, TOOL_CATALOG: [] });
+  const render = vm.runInContext(`${comparisonHelpers}\n(${functionSource})`, context);
   render();
   assert.deepEqual(created[0].visibleCalls, ['all']);
   assert.equal(created[0].options.sourceData, snapshot);
@@ -357,8 +382,10 @@ test('app rebuild captures stable persistence keys and preserves native state / 
   assert.equal(loadedCards[0][1], created[0], 'async live loading must target the newly created card');
   created[0].options.loadBars('spx', '1', { limit: 100 });
   created[0].options.loadBars('gold', '1', { limit: 100 });
+  created[0].options.loadBars(publicAsset('yahoo', '600000.SS').id, '1', { limit: 100 });
   assert.equal(providerRequests[0][3], 'tradingview', 'main symbol retains selected provider');
   assert.equal(providerRequests[1][3], 'auto', 'comparison symbols use independent provider selection');
+  assert.equal(providerRequests[2][3], 'yahoo', 'a searched comparison uses its selected provider');
   const arc = { id: 'arc-1', type: 'arc', anchors: [{ time: 100, price: 1 }, { time: 200, price: 2 }, { time: 300, price: 1 }] };
   created[0].snapshot.workspace.charts[0].drawings = { version: 1, drawings: [arc] };
   created[0].snapshot.workspace.charts[0].rendererConfig = { priceStyle: 'area' };
