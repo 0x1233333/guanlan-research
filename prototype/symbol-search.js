@@ -1,8 +1,9 @@
+import {MARKET_SOURCES} from './data.js';
 import {SEARCH_CATEGORIES,assetCategory,symbolMatchScore} from './symbol-matching.js';
 
 export async function requestSymbolSearch({query,source,category},{signal}={}){
   const params=new URLSearchParams({q:query,source,category,limit:'50'});
-  const timeout=AbortSignal.timeout(16000),combined=signal?AbortSignal.any([signal,timeout]):timeout;
+  const timeout=AbortSignal.timeout(45000),combined=signal?AbortSignal.any([signal,timeout]):timeout;
   const response=await fetch(`/api/market/search?${params}`,{signal:combined});const value=await response.json();
   if(!response.ok||!value.ok||!Array.isArray(value.results))throw Error(value.error?.message||'品种搜索失败，请重试');
   return value;
@@ -23,24 +24,25 @@ export function createSearchController({search=requestSymbolSearch,onState,delay
 
 export function mountSymbolSearch(container,{inputId,getAssets,onSelect,exclude=()=>[]}={}){
   container.className='symbol-search-panel';
-  container.innerHTML=`<div class="modal-search"><input id="${inputId}" placeholder="搜索名称或代码，例如 Apple、茅台、BTC" autocomplete="off" aria-label="搜索品种" maxlength="80"/><kbd>ESC</kbd></div><div class="symbol-search-filters"><label>数据源<select data-search-source><option value="all">全部数据源</option><option value="tradingview">TradingView</option><option value="binance">Binance 现货</option><option value="yahoo">Yahoo Finance</option><option value="local">已添加（含第三方）</option></select></label><label>类别<select data-search-category>${Object.entries(SEARCH_CATEGORIES).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label></div><p class="symbol-search-status" data-search-status role="status" aria-live="polite"></p><div data-search-results></div><div class="symbol-search-errors" data-search-errors></div><button class="secondary-button symbol-search-retry" data-search-retry hidden>重试搜索</button>`;
+  container.innerHTML=`<div class="modal-search"><input id="${inputId}" placeholder="搜索名称或代码，例如 Apple、茅台、BTC" autocomplete="off" aria-label="搜索品种" maxlength="80"/><kbd>ESC</kbd></div><div class="symbol-search-filters"><label>数据源<select data-search-source><option value="all">全部数据源</option><option value="tradingview">TradingView</option><option value="binance">Binance 现货</option><option value="yahoo">Yahoo Finance</option><option value="eastmoney">东方财富</option><option value="local">已添加（含第三方）</option></select></label><label>类别<select data-search-category>${Object.entries(SEARCH_CATEGORIES).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label></div><p class="symbol-search-status" data-search-status role="status" aria-live="polite"></p><div data-search-results></div><div class="symbol-search-errors" data-search-errors></div><button class="secondary-button symbol-search-retry" data-search-retry hidden>重试搜索</button>`;
   const input=container.querySelector('input'),source=container.querySelector('[data-search-source]'),category=container.querySelector('[data-search-category]'),status=container.querySelector('[data-search-status]'),results=container.querySelector('[data-search-results]'),errors=container.querySelector('[data-search-errors]'),retry=container.querySelector('[data-search-retry]');
+  for(const entry of MARKET_SOURCES.filter(s=>s.custom&&s.searchable)){const option=document.createElement('option');option.value=entry.id;option.textContent=entry.name;source.insertBefore(option,source.querySelector('[value=local]'));}
   let state,disposed=false,selection=null,selectionGeneration=0,selectionMessage='',composing=false;
-  function localResults(){return getAssets().filter(a=>!a.unavailable&&!exclude().includes(a.id)&&(state.source==='all'||state.source==='local'||a.sources?.some(s=>s.id===state.source))&&(state.category==='all'||assetCategory(a)===state.category)).map(asset=>({asset,provider:'local',score:symbolMatchScore(asset,state.query)})).filter(x=>Number.isFinite(x.score)).sort((a,b)=>a.score-b.score).slice(0,30);}
+  function localResults(){return getAssets().filter(a=>!a.unavailable&&!exclude().includes(a.id)&&(state.source==='all'||state.source==='local'||a.sources?.some(s=>s.id===state.source))&&(state.category==='all'||assetCategory(a)===state.category)).map(asset=>({asset,provider:'local',availability:state.remote?.sources?.find(s=>asset.sources?.[0]?.id===s.id)?.availability,score:symbolMatchScore(asset,state.query)+(state.remote?.sources?.find(s=>asset.sources?.[0]?.id===s.id)?.availability?.state==='unavailable'?100:0)})).filter(x=>Number.isFinite(x.score)).sort((a,b)=>a.score-b.score).slice(0,30);}
   function section(title,items){
     if(!items.length)return;const heading=document.createElement('h3');heading.className='symbol-search-heading';heading.textContent=title;results.append(heading);
     for(const item of items){
       const button=document.createElement('button');button.type='button';button.className='symbol-result';button.dataset.searchAsset=item.asset.id;button.dataset.searchProvider=item.provider;button.disabled=Boolean(selection);
       const text=document.createElement('span');text.className='symbol-search-label';const name=document.createElement('b'),detail=document.createElement('small');
       name.textContent=item.asset.name;detail.textContent=[item.asset.symbol,item.asset.exchange,item.asset.market].filter(Boolean).join(' · ');text.append(name,detail);
-      const badge=document.createElement('span');badge.className='symbol-search-provider';badge.textContent=item.provider==='local'?'已添加':item.providerName;
+      const badge=document.createElement('span');badge.className='symbol-search-provider';badge.textContent=item.provider==='local'?`已添加${item.availability?.state==='unavailable'?' · 来源连接失败':''}`:`${item.providerName}${item.availability?.state==='unavailable'?' · 最近连接失败':''}`;badge.title=item.availability?.message||'';
       button.append(text,badge);button.addEventListener('click',()=>void choose(item));results.append(button);
     }
   }
   function render(){
     if(disposed||!state)return;const local=localResults(),localIds=new Set(local.map(r=>r.asset.id));
     const remote=(state.remote?.results||[]).filter(r=>r?.asset?.id&&!localIds.has(r.asset.id)&&!exclude().includes(r.asset.id));
-    results.replaceChildren();section('已添加',local);section('数据源结果',remote);errors.replaceChildren();
+    const bestLocal=local.length?local[0].score:Infinity;const bestRemote=remote.length?Math.min(...remote.map(r=>symbolMatchScore(r.asset,state.query))):Infinity;results.replaceChildren();if(state.query&&bestRemote<bestLocal){section('数据源结果',remote);section('已添加',local);}else{section('已添加',local);section('数据源结果',remote);}errors.replaceChildren();
     const failures=state.remote?.sources?.filter(s=>s.state==='error')||[];
     for(const failure of failures){const p=document.createElement('p');p.textContent=`${failure.name}：${failure.error?.message||'搜索失败'}`;errors.append(p);}
     retry.hidden=!(state.error||failures.length);
@@ -56,6 +58,6 @@ export function mountSymbolSearch(container,{inputId,getAssets,onSelect,exclude=
   const controller=createSearchController({onState:value=>{state=value;render();}});
   function search(){selectionGeneration++;selection?.abort();selection=null;selectionMessage='';controller.update({query:input.value,source:source.value,category:category.value});}
   input.addEventListener('compositionstart',()=>{composing=true;});input.addEventListener('compositionend',()=>{composing=false;search();});input.addEventListener('input',()=>{if(!composing)search();});source.addEventListener('change',search);category.addEventListener('change',search);retry.addEventListener('click',search);
-  container.addEventListener('keydown',event=>{if(composing||event.isComposing)return;const buttons=[...results.querySelectorAll('button:not(:disabled)')];if(!buttons.length)return;if(event.target===input&&(event.key==='ArrowDown'||event.key==='Enter')){event.preventDefault();if(event.key==='Enter')buttons[0].click();else buttons[0].focus();}else if(results.contains(event.target)&&['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();const i=buttons.indexOf(event.target),next=i+(event.key==='ArrowDown'?1:-1);if(next<0)input.focus();else buttons[Math.min(next,buttons.length-1)].focus();}});
+  container.addEventListener('keydown',event=>{if(composing||event.isComposing)return;const buttons=[...results.querySelectorAll('button:not(:disabled)')];if(!buttons.length)return;if(event.target===input&&(event.key==='ArrowDown'||event.key==='Enter')){event.preventDefault();if(event.key==='Enter'){if(state?.loading&&(!localResults().length||localResults()[0].score>0))return;buttons[0].click();}else buttons[0].focus();}else if(results.contains(event.target)&&['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();const i=buttons.indexOf(event.target),next=i+(event.key==='ArrowDown'?1:-1);if(next<0)input.focus();else buttons[Math.min(next,buttons.length-1)].focus();}});
   search();return {focus(){input.focus();},destroy(){disposed=true;controller.destroy();selectionGeneration++;selection?.abort();container.replaceChildren();}};
 }

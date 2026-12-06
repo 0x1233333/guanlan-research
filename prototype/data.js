@@ -1,3 +1,5 @@
+import {TIMEFRAMES} from './timeframes.js';
+import {refreshSeconds,proxyAccepted} from './refresh-policy.js';
 import {assetFromId} from './market-symbols.js';
 /** Market identities only. Prices and candles are supplied by the local market gateway. */
 export const ASSETS = [
@@ -20,11 +22,12 @@ export function applyMarketCatalog(catalog){
     if(!a||!/^[-a-zA-Z0-9_]{1,128}$/.test(a.id)||typeof a.symbol!=='string'||typeof a.name!=='string')continue;
     incoming.add(a.id);const old=ASSETS.find(item=>item.id===a.id);
     if(BUILTIN_IDS.has(a.id)){old.sources=a.sources;continue;}
-    const clean={id:a.id,symbol:a.symbol.slice(0,100),name:a.name.slice(0,100),market:String(a.market||'自定义市场').slice(0,100),exchange:String(a.exchange||'第三方').slice(0,100),color:/^#[0-9a-f]{6}$/i.test(a.color)?a.color:'#80a4e8',decimals:Number.isInteger(a.decimals)&&a.decimals>=0&&a.decimals<=12?a.decimals:2,currency:String(a.currency||'').slice(0,20),sources:a.sources,unavailable:false};
+    const clean={id:a.id,symbol:a.symbol.slice(0,100),name:a.name.slice(0,100),market:String(a.market||'自定义市场').slice(0,100),exchange:String(a.exchange||'第三方').slice(0,100),color:/^#[0-9a-f]{6}$/i.test(a.color)?a.color:'#80a4e8',decimals:Number.isInteger(a.decimals)&&a.decimals>=0&&a.decimals<=12?a.decimals:2,currency:String(a.currency||'').slice(0,20),sources:a.sources,type:a.type,baseAsset:a.baseAsset,unavailable:false};
     if(old)Object.assign(old,clean);else ASSETS.push(clean);
   }
   for(const a of ASSETS)if(!BUILTIN_IDS.has(a.id)&&!assetFromId(a.id)&&!incoming.has(a.id))a.unavailable=true;
-  const sources=catalog.sources.filter(s=>s&&/^[-a-zA-Z0-9_]{1,128}$/.test(s.id)&&typeof s.name==='string').map(s=>({id:s.id,name:s.name.slice(0,100)}));
+  for(const a of ASSETS){const identity=assetFromId(a.id);if(identity?.sources[0].custom){const s=catalog.sources.find(s=>s.id===identity.sources[0].id);a.unavailable=!(s?.searchable);if(s)a.sources=[{...identity.sources[0],name:s.name,timeframes:s.timeframes}];}}
+  const sources=catalog.sources.filter(s=>s&&/^[-a-zA-Z0-9_]{1,128}$/.test(s.id)&&typeof s.name==='string').map(s=>({id:s.id,name:s.name.slice(0,100),custom:s.custom===true,searchable:s.searchable===true,timeframes:Array.isArray(s.timeframes)?s.timeframes.filter(t=>TIMEFRAMES.includes(t)):undefined}));
   MARKET_SOURCES.splice(0,MARKET_SOURCES.length,...sources);
   saveCatalog();
   return catalog;
@@ -40,7 +43,7 @@ export async function restoreMarketCache(store){
   durableMarketStore=store;
   for(const entry of await store.all('market')){if(entry?.key&&entry.snapshot?.bars?.length)snapshots.set(entry.key,{...entry.snapshot,stale:true,error:'本机历史缓存，等待联网刷新'});}
 }
-export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteTime;}}
+export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteChange;delete a.quoteTime;}}
 export const setPreferredSource=value=>{preferredSource=String(value||'auto');};
 export const marketKey=(asset,timeframe,source=preferredSource)=>`${source}:${asset}:${timeframe}`;
 export const getSnapshot=(asset,timeframe,source=preferredSource)=>snapshots.get(marketKey(asset,timeframe,source));
@@ -53,10 +56,10 @@ function sameSeries(first,second){
   return typeof first?.id==='string'&&first.id.length>0&&typeof first.symbol==='string'&&first.symbol.length>0&&
     first.id===second?.id&&first.symbol===second.symbol&&first.volumeKind===second.volumeKind&&first.volumeUnit===second.volumeUnit&&first.customRevision===second.customRevision;
 }
-export async function fetchBars(asset,timeframe='1h',{source=preferredSource,limit=500,force=false,from,to}={}){
+export async function fetchBars(asset,timeframe='1h',{source=preferredSource,limit=1000,force=false,from,to}={}){
   const key=marketKey(asset,timeframe,source), previous=snapshots.get(key);
   const historical=from!=null||to!=null;
-  if(!force&&!historical&&previous&&!previous.error&&previous.bars?.length>=Math.min(limit,previous.limits?.maxBars||limit)&&Date.now()-previous.receivedAt<Math.max(15,previous.limits?.refreshSeconds||30)*1000)return previous;
+  if(!force&&!historical&&previous&&!previous.error&&(previous.bars?.length>=Math.min(limit,previous.limits?.maxBars||limit)||previous.coverage?.requested>=limit)&&Date.now()-previous.receivedAt<refreshSeconds(previous.source?.id,previous.limits?.refreshSeconds)*1000)return previous;
   const requestKey=JSON.stringify([key,limit,from??null,to??null]);
   if(pending.has(requestKey))return pending.get(requestKey);
   const sequence=++requestSequence,generation=cacheGeneration;
@@ -64,11 +67,11 @@ export async function fetchBars(asset,timeframe='1h',{source=preferredSource,lim
   const request=Promise.resolve().then(async()=>{
     try{
       if(globalThis.location?.protocol==='file:')throw new Error('真实行情需要本机服务。运行 npm start 后打开 http://127.0.0.1:4173/');
-      const params=new URLSearchParams({asset,timeframe,source,limit:String(limit)});if(from!=null)params.set('from',String(from));if(to!=null)params.set('to',String(to));
+      const params=new URLSearchParams({asset,timeframe,source,limit:String(limit)});if(source!=='auto'&&proxyAccepted(asset,source))params.set('allowProxy','true');if(from!=null)params.set('from',String(from));if(to!=null)params.set('to',String(to));if(force)params.set('force','1');
       const response=await fetch(`/api/market/bars?${params}`,{signal:AbortSignal.timeout(60000)});
       const result=await response.json();
       if(generation!==cacheGeneration)throw new Error('行情配置已改变，请重新请求');
-      if(!response.ok||!result.ok)throw new Error(result.error?.message||`行情请求失败 (${response.status})`);
+      if(!response.ok||!result.ok)throw Object.assign(new Error(result.error?.message||`行情请求失败 (${response.status})`),{code:result.error?.code});
       let bars=normalizeBars(result.bars);if(!bars.length)throw new Error('数据源未返回有效 K 线');
       const snapshot={...result,bars,assetId:asset,timeframe,receivedAt:Date.now(),error:null,stale:false};
       // A history/analysis response is a separate window. It must never replace
@@ -87,7 +90,7 @@ export async function fetchBars(asset,timeframe='1h',{source=preferredSource,lim
       const item=ASSETS.find(a=>a.id===asset),quote=result.quote;
       if(item&&quote&&Number.isFinite(quote.price)&&Number.isFinite(quote.time)&&quote.time>0&&sequence>=(quoteRequests.get(asset)||0)&&(!Number.isFinite(item.quoteTime)||quote.time>=item.quoteTime)){
         quoteRequests.set(asset,sequence);
-        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteTime:quote.time,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
+        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
       }
       return snapshot;
     }catch(error){
@@ -101,7 +104,7 @@ export async function fetchBars(asset,timeframe='1h',{source=preferredSource,lim
   }).finally(()=>{if(pending.get(requestKey)===request)pending.delete(requestKey);});
   pending.set(requestKey,request);return request;
 }
-export function formatPrice(asset,value){const selected=typeof asset==='string'?ASSETS.find(a=>a.id===asset):asset;if(value==null||value===''||!Number.isFinite(Number(value)))return '—';return new Intl.NumberFormat('en-US',{minimumFractionDigits:selected?.decimals??2,maximumFractionDigits:selected?.decimals??2}).format(Number(value));}
+export function formatPrice(asset,value){const selected=typeof asset==='string'?ASSETS.find(a=>a.id===asset):asset;if(value==null||value===''||!Number.isFinite(Number(value)))return '—';const n=Number(value),abs=Math.abs(n);if(abs>=1e12)return `${(n/1e12).toFixed(2)}T`;if(abs>=1e9)return `${(n/1e9).toFixed(2)}B`;if(abs>=1e6)return `${(n/1e6).toFixed(2)}M`;const baseDec=selected?.decimals??2;const dec=abs>0&&abs<0.01?Math.max(baseDec,6):abs>0&&abs<1?Math.max(baseDec,4):baseDec;return new Intl.NumberFormat('en-US',{minimumFractionDigits:dec,maximumFractionDigits:dec}).format(n);}
 export function formatTime(time){return Number.isFinite(time)?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(time*1000)):'—';}
 
 export function ensureAsset(id){const existing=ASSETS.find(a=>a.id===id);if(existing)return existing;const item=assetFromId(id);if(item){ASSETS.push(item);return item;}return null;}
@@ -110,6 +113,8 @@ export function rememberSearchAsset(value){
   const item=ensureAsset(identity.id);
   // Provider and symbol come from the portable identity, never from search HTML.
   Object.assign(item,identity,...['name','market','exchange','currency'].map(key=>({[key]:typeof value[key]==='string'?value[key].slice(0,160):identity[key]})),{unavailable:false});
+  if(identity.sources[0].custom){const source=MARKET_SOURCES.find(s=>s.id===identity.sources[0].id);item.sources[0].name=source?.name||identity.sources[0].id;item.sources[0].timeframes=source?.timeframes;item.decimals=Number.isInteger(value.decimals)&&value.decimals>=0&&value.decimals<=10?value.decimals:2;}
+  item.type=typeof value.type==='string'?value.type.slice(0,20):undefined;item.baseAsset=typeof value.baseAsset==='string'?value.baseAsset.slice(0,80):undefined;
   saveCatalog();return item;
 }
 export async function loadOlderBars(asset,timeframe,{source='auto',limit=500}={}){
@@ -126,4 +131,51 @@ export async function loadOlderBars(asset,timeframe,{source='auto',limit=500}={}
  const snapshot={...current,bars,coverage:{...current.coverage,from:bars[0].time,count:bars.length},historyAdded:earlier.length};snapshots.set(key,snapshot);
  if(durableMarketStore)await durableMarketStore.write([{store:'market',key,value:{key,snapshot}}]);
  return snapshot;
+}
+
+export function removeSavedAsset(id){
+  if(!id||BUILTIN_IDS.has(id))return false;
+  const idx=ASSETS.findIndex(a=>a.id===id);
+  if(idx<0)return false;
+  ASSETS.splice(idx,1);
+  saveCatalog();
+  return true;
+}
+export function getSavedAssets(){
+  return ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)&&!a.unavailable).map(({price,change,quoteChange,quoteTime,quoteSource,quoteDelay,...a})=>structuredClone(a));
+}
+export function applySyncedSavedAssets(list){
+  if(!Array.isArray(list))return false;
+  let changed=false;
+  const incomingIds=new Set();
+  for(const raw of list){
+    if(!raw||typeof raw.id!=='string'||BUILTIN_IDS.has(raw.id)||!/^[-a-zA-Z0-9_]{1,128}$/.test(raw.id))continue;
+    incomingIds.add(raw.id);
+    const clean={id:raw.id,symbol:String(raw.symbol||'').slice(0,100),name:String(raw.name||'').slice(0,100),market:String(raw.market||'自定义').slice(0,100),exchange:String(raw.exchange||'').slice(0,100),color:/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color:'#80a4e8',decimals:Number.isInteger(raw.decimals)&&raw.decimals>=0&&raw.decimals<=12?raw.decimals:2,currency:String(raw.currency||'').slice(0,20),sources:Array.isArray(raw.sources)?raw.sources:[],unavailable:false};
+    const old=ASSETS.find(x=>x.id===clean.id);
+    if(!old){ASSETS.push(clean);changed=true;}
+    else{
+      const prev=JSON.stringify({id:old.id,symbol:old.symbol,name:old.name,market:old.market,exchange:old.exchange,color:old.color,decimals:old.decimals,currency:old.currency,sources:old.sources});
+      const next=JSON.stringify({id:clean.id,symbol:clean.symbol,name:clean.name,market:clean.market,exchange:clean.exchange,color:clean.color,decimals:clean.decimals,currency:clean.currency,sources:clean.sources});
+      if(prev!==next){Object.assign(old,clean);changed=true;}
+      else if(old.unavailable){old.unavailable=false;changed=true;}
+    }
+  }
+  if(changed)saveCatalog();
+  return changed;
+}
+
+export function applyLiveQuote(assetId,quote,sourceLabel=''){
+ const unchanged={changed:false,barChanged:false,dir:0},provider=quote?.provider||sourceLabel.toLowerCase();
+ if(!quote||!Number.isFinite(quote.price)||!Number.isFinite(quote.time)||quote.time<=0)return unchanged;
+ const item=ASSETS.find(a=>a.id===assetId),mapping=item?.sources?.find(s=>s.id===provider&&!s.proxy);
+ if(!mapping||quote.symbol&&quote.symbol!==mapping.symbol)return unchanged;
+ const prevPrice=item.price;
+ // Quote streams have no interval OHLC/volume. Never turn a ticker into a candle.
+ for(const snap of snapshots.values())if(snap.assetId===assetId&&snap.source?.id===provider&&snap.source.symbol===mapping.symbol&&quote.time>=(snap.quote?.time||0)){
+   snap.quote={...quote,timeMeaning:'quote'};snap.asOf=quote.time;if(quote.delay)snap.delay=quote.delay;
+ }
+ if(quote.time<(item.quoteTime||0))return unchanged;
+ Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:sourceLabel,quoteDelay:quote.delay?.label||`${sourceLabel} 报价推送 · 延迟未确认`});
+ return {changed:prevPrice!==quote.price,barChanged:false,dir:Number.isFinite(prevPrice)?Math.sign(quote.price-prevPrice):0};
 }

@@ -1,3 +1,4 @@
+import {TIMEFRAMES} from './prototype/timeframes.js';
 import { isWorkspaceOrigin } from './request-access.mjs';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -378,7 +379,7 @@ export function createTradingViewAuth({ fetcher = fetch, browserFactory = openIs
     if (action === 'status' && !b.attemptId) return { ok: true, ...await restore() };
     if(action==='verify'){
       const symbol=String(b.symbol||'BINANCE:BTCUSDT'),timeframe=String(b.timeframe||'1m');
-      if(!/^[A-Za-z0-9_.-]{1,30}:[A-Za-z0-9_.!/-]{1,64}$/.test(symbol)||!['1m','5m','15m','30m','1h','4h','1d','1w'].includes(timeframe))throw loginError('请输入有效的交易所:标的及支持的周期');
+      if(!/^[A-Za-z0-9_.-]{1,30}:[A-Za-z0-9_.!/-]{1,64}$/.test(symbol)||!TIMEFRAMES.includes(timeframe))throw loginError('请输入有效的交易所:标的及支持的周期');
       const session=await getValidatedSession({force:true});if(!session)throw loginError('尚未登录或会话已失效，请先完成官方登录','TV_SESSION_REQUIRED');
       try{
         const result=await marketVerifier({mapping:{symbol,instrument:symbol},timeframe,limit:2,session,signal:session.signal});

@@ -1,14 +1,14 @@
-# 桌面版 0.8.0
+# 桌面版 0.9.0
 
 ## 安装与直接运行
 
-构建文件位于项目的 `dist/` 目录：
+文件位于 [v0.9.0 Release](https://github.com/Felix-Theodore-Zeng/guanlan-research/releases/tag/v0.9.0)；本地构建输出到 `dist/`：
 
 | 系统 | 安装版 | 直接运行版 |
 | --- | --- | --- |
-| macOS Apple Silicon（M 系列） | `Guanlan-0.8.0-mac-arm64.dmg` | `Guanlan-0.8.0-mac-arm64.zip` |
-| macOS Intel | `Guanlan-0.8.0-mac-x64.dmg` | `Guanlan-0.8.0-mac-x64.zip` |
-| Windows x64 | `Guanlan-0.8.0-windows-x64-Setup.exe` | `Guanlan-0.8.0-windows-x64-Portable.exe` 或 `Guanlan-0.8.0-win-x64.zip` |
+| macOS Apple Silicon（M 系列） | `Guanlan-0.9.0-mac-arm64.dmg` | `Guanlan-0.9.0-mac-arm64.zip` |
+| macOS Intel | `Guanlan-0.9.0-mac-x64.dmg` | `Guanlan-0.9.0-mac-x64.zip` |
+| Windows x64 | `Guanlan-0.9.0-windows-x64-Setup.exe` | `Guanlan-0.9.0-windows-x64-Portable.exe` 或 `Guanlan-0.9.0-win-x64.zip` |
 
 Mac 打开 DMG 后拖入 Applications；ZIP 解压后启动应用。Windows 安装版可以选择安装目录；免安装 EXE 双击启动，ZIP 须完整解压后启动 `Guanlan Research.exe`。程序已带 Chromium、Node 24.23.0 和 SQLite；使用者不需要安装 Node、npm 或 Python。联网获取行情不等于依赖用户的开发环境。
 
@@ -31,22 +31,36 @@ Mac 应用仅使用本地 ad-hoc 签名，已通过签名完整性检查，但�
 
 TV 二次验证使用应用内独立临时窗口，启动时自动显示并请求前置，不依赖系统 Chrome 路径。Codex / Antigravity 仍通过使用者自己安装和登录的正式 CLI 连接；也可在应用中填写兼容模型 API。分发包不附带任何人的 AI 或行情账户。
 
-## 0.8.0 更新与验证
+## 0.9.0 更新与验证
 
-本版新增[数据源品种搜索](symbol-search.md)，可按名称和代码查找主图或叠加标的；保留折线叠加、历史补载和 AI 区间分析。主图继续保留蜡烛、绘图和指标；操作与数据边界见 [看盘与区间研究](web-analysis-update.md)。退出应用后替换程序文件即可更新；沿用原资料目录，不需要清空绘图、笔记或登录会话。首次安装的干净资料目录没有预置账户。
+验证及发布时间：2026-12-07（台北时间）。源码、七种桌面分发格式和 SHA-256 校验和发布于 [v0.9.0 Release](https://github.com/Felix-Theodore-Zeng/guanlan-research/releases/tag/v0.9.0)；本次发布不改变个人服务器部署。
 
-验证时间：2026-12-05（台北时间）。
+本版基于已修复的最新 Web，包括十四项周期分组列表、跨周期绘图和指标、第三方 API 品种搜索、AI 新闻原文及图上标记、自选分组与同步、收藏工具栏、快捷告警和详情图标防闪烁。打包的 48 个 Web 文件逐字节匹配当前源码。
 
-- macOS arm64：最终应用完成四图初始化、真实 Binance K 线、SQLite 写入与重启恢复。应用内实际搜索茅台、Apple、Microsoft、SOL、BNB，并从结果选择主图、加入叠加，重新加载后保留名称。
-- macOS x64：在 Apple Silicon 上通过 Rosetta 两次启动最终 Intel 应用，完成四图初始化、真实行情及 SQLite 重启恢复；没有物理 Intel Mac 验收。两种 Mac 应用均通过 ad-hoc 签名完整性检查。
-- Windows 11 x64：在独立 Windows 机器构建并运行最终应用，两次启动验证真实行情及 SQLite 恢复；复用此前的独立测试资料目录确认升级保留资料。实际执行免安装 EXE，以及静默安装、启动和卸载安装版；另在真实应用中操作名称搜索、结果加载及叠加。
-- 0.7.0 另已验证 Mac 上真实 Codex 区间研究、保存笔记与重启恢复，以及 Windows 的历史拖动补载和 AI 选区工具。本轮未重复调用模型，不把既有结果写成本轮新推理验收。
-- 干净 TV 状态与内置服务访问控制通过。340 项自动测试及 JavaScript 语法检查通过。
-- 分发目录及各格式包内核心文件核对一致；隐私审查对照本机已知 TV 身份、会话 Cookie、加密密钥、个人同步令牌和网站密码，没有匹配。审查仅输出类别和检查结果，不输出秘密。构建白名单不包含 AI 配置、CLI 认证文件或个人资料目录。
+本次桌面修复：
 
-本地验收记录位于被 Git 忽略的 `data/deployment/` 和 `release/audit-080/`；账户记录、测试配置、截图和设备环境不随公开仓库或应用发布。下载文件校验和见 Release 的 `SHA256SUMS-0.8.0.txt`。
+1. 窗口绘制完成后调用最大化并显示；不自动进入系统全屏。保留正常窗口尺寸，仍可手动还原或切换全屏。
+2. 首次加载前只清理 `guanlan://app` 的 `serviceworkers` 和 `cachestorage`。不会删除 IndexedDB、localStorage、Cookie、TV 会话、AI 配置、笔记或绘图。使用 Electron 的 [指定存储类型清理 API](https://www.electronjs.org/docs/latest/api/session#sesclearstoragedataoptions)。
+3. 桌面后端入口先检查 `process.parentPort` 的方法是否存在，再安装 Electron 验证窗口通信；独立 Node 模式沿用 Web 验证流程，不会在启动前抛出异常。
 
-测试边界：本轮没有重新执行真人 TV 二次验证、Windows AI 账户授权或全部绘图工具的人工操作。Windows SSH 图形会话本轮出现 GPU 进程退出警告，此前也记录过 WebGL 上下文丢失，不能把自动检查通过视作所有显卡和长期运行场景的保证。手机、平板及 Android 由独立工作推进，不属于此桌面版本的验收范围。
+实际测试另外发现 Chromium Cache API 拒绝 `guanlan://` 缓存键，导致页面缓存安装失败。现将桌面缓存键映射到保留域名 `https://guanlan.invalid`，仅作为 Cache Storage 索引；请求仍经过本地 `guanlan://app` 服务，不访问该域名。普通 HTTP(S) 网页缓存逻辑保持原样。
+
+| 检查 | 结果 |
+| --- | --- |
+| 自动测试、语法检查 | 402 项通过，包含独立后端启动及桌面/网页缓存读取回归。 |
+| macOS Apple Silicon | 最终 arm64 App 两次真实启动；四图、Binance 真实 K 线、SQLite 写入/恢复、普通窗口最大化通过。 |
+| macOS Intel | 最终 x64 App 在 Apple Silicon 上经 Rosetta 两次启动，同项检查通过；没有物理 Intel Mac 验收。 |
+| Windows 11 x64 | 独立 Windows 机器构建并运行最终 App，两次启动检查；实际执行免安装 EXE、安装版安装/启动/卸载。 |
+| 缓存和资料保留 | 在三个平台架构的隔离测试资料目录中植入旧 Service Worker、故意损坏的旧首页缓存、localStorage 及 IndexedDB 笔记/绘图记录；重启加载新界面、清除旧缓存，原记录与 SQLite 均保留。 |
+| Mac 实际界面 | 窗口与屏幕工作区吻合、十四项周期、111 项工具注册、界面新建笔记并重启恢复、Service Worker 控制下刷新、BTC 图标节点与收起/展开保持稳定；无页面异常。 |
+| Windows 实际界面 | 1024×768 远程图形会话中验证十四项周期、111 项工具注册、真实 BTC/黄金图表、笔记保存及 Service Worker 控制下刷新恢复；图标节点稳定，无页面脚本异常。GPU 警告仍记录在下方测试边界中。 |
+| 后端独立运行 | `desktop/backend.mjs` 源码和打包后的 `backend.mjs` 均在普通 Node 下启动，HTTP 健康检查通过。 |
+| 分发完整性 | 两种 DMG、两种 Mac ZIP、Windows ZIP/安装 EXE/免安装 EXE 共七个包，核心 app.asar 哈希一致；Mac 两个 App 均通过签名完整性检查。 |
+| 分发隐私 | 干净启动没有 TV 账户；七个包内白名单及本机已知账户/密钥检查无匹配，不含个人数据目录。原本机登录没有被清除。 |
+
+本地验收记录在被 Git 忽略的 `data/deployment/` 与 `release/audit-090/`；账户记录、测试资料和截图不随仓库或应用发布。文件校验和见 `dist/SHA256SUMS-0.9.0.txt`。
+
+本轮未再次调用模型执行付费/订阅 AI 研究，未要求真人重复 TV 二次验证，也未逐一人工操作全部 111 种工具；相关 Web 自动回归及既有验收记录保留。未重新高频请求 Eastmoney。Windows SSH 图形会话出现 GPU 进程退出警告，不能将启动自检视为全部显卡与长期运行性能保证。手机、平板及 Android 不在本轮范围。
 
 ## 从源码构建
 

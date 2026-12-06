@@ -4,13 +4,16 @@ function run(command,args){const result=spawnSync(command,args,{cwd:root,stdio:'
 const phase=process.argv[2]||'build';
 if(phase==='build'){
   const input=path.join(os.homedir(),'guanlan-windows-input.zip');
+  // Never retain a source file removed from the new allowlisted application.
+  fs.rmSync(path.join(root,'release','app'),{recursive:true,force:true});
   run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`Expand-Archive -LiteralPath '${input.replaceAll("'","''")}' -DestinationPath '${root.replaceAll("'","''")}' -Force`]);
   fs.copyFileSync(path.join(root,'builder-package.json'),path.join(root,'package.json'));
   run('cmd.exe',['/d','/s','/c','npm install --no-audit --no-fund']);
   run(process.execPath,[path.join(root,'node_modules','electron-builder','cli.js'),'--config','electron-builder.config.cjs','--win']);
 }
 if(phase==='test'){
-  const exe=path.join(root,'dist','win-unpacked','Guanlan Research.exe'),data=path.join(root,'smoke-profile');
-  for(let i=1;i<=2;i++){const report=path.join(root,`windows-smoke-${i}.json`);run(exe,[`--data-dir=${data}`,`--self-test=${report}`]);const result=JSON.parse(fs.readFileSync(report));console.log(JSON.stringify({round:i,...result},null,2));if(result.errors.length||!result.checks.rendererInitialized||!result.checks.cleanTVAccount||i===2&&!result.checks.sqliteRestored)process.exit(1);}
+  const version=JSON.parse(fs.readFileSync(path.join(root,'release/app/package.json'))).version;
+  const exe=path.join(root,'dist','win-unpacked','Guanlan Research.exe'),data=path.join(root,`smoke-${version}-profile`);
+  for(let i=1;i<=2;i++){const report=path.join(root,`windows-${version}-smoke-${i}.json`);run(exe,[`--data-dir=${data}`,`--self-test=${report}`]);const result=JSON.parse(fs.readFileSync(report));console.log(JSON.stringify({round:i,...result},null,2));if(result.errors.length||!result.checks.rendererInitialized||!result.checks.cleanTVAccount||!result.checks.windowMaximized||!result.checks.windowNotFullscreen||i===2&&(!result.checks.sqliteRestored||!result.checks.upgradeStorage?.localStorageRestored||!result.checks.upgradeStorage?.indexedDBRestored))process.exit(1);}
 }
 console.log(`Build folder: ${root}`);

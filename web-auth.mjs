@@ -58,7 +58,7 @@ export async function createWebAuth({origin=process.env.GUANLAN_WEB_ORIGIN,direc
       const token=cookie(req);if(token)db.prepare('DELETE FROM sessions WHERE hash=?').run(digest(token));
       send(res,200,{ok:true},{'Set-Cookie':setCookie('',0)});return true;
     }
-    if(['/login','/web-login.js','/web-login.css'].includes(route)&&['GET','HEAD'].includes(req.method))return false;
+    if(['/login','/web-login.js','/web-login.css','/manifest.webmanifest','/apple-touch-icon.png'].includes(route)&&['GET','HEAD'].includes(req.method))return false;
     // Device tokens only grant the existing sync API, never market/AI/account access.
     if(['/api/sync/status','/api/sync/exchange','/api/sync/resolve'].includes(route)&&(req.headers.authorization||req.method==='OPTIONS'))return false;
     if(!authenticated(req)){

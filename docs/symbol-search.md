@@ -5,7 +5,7 @@
 ## 使用
 
 1. 点击图表品种，或打开“叠加比较”。输入例如 `Apple`、`Microsoft`、`茅台`、`BTC`、`NASDAQ:AAPL`。
-2. 选择全部来源，或指定 TradingView、Binance 现货、Yahoo Finance。可按股票、指数、基金、期货、加密资产、外汇等类别筛选。
+2. 选择全部来源，或指定 TradingView、Binance 现货、Yahoo Finance、Eastmoney，以及已验证远程搜索的第三方来源。可按股票、指数、基金、期货、加密资产、外汇等类别筛选。
 3. 候选显示名称、原始代码、交易所、类别和数据源。同一公司在不同市场的上市品种，以及不同来源的标的，分别保留。
 4. 点击数据源候选后，先按当前图表周期请求真实 K 线；成功才切换主图或加入待叠加列表。叠加还需点击“应用到当前图表”。行情权限不足、周期不可用或网络失败会显示原因。
 5. 数据源没有搜到完整代码时，可展开“按完整行情代码添加”直接核验。已添加品种可离线搜索；新来源候选需要联网。
@@ -17,7 +17,9 @@
 - TradingView：使用其网页品种搜索服务，按原始交易所代码保留身份；期货族只展开上游确实返回的连续或到期合约，不自行拼接合约。`交易所:代码` 会分成交易所过滤与代码查询。
 - Yahoo Finance：使用其公开 Finance 搜索服务，启用其近似查询，只收录标记为 Yahoo Finance 品种的结果，排除新闻等其他内容。
 - Binance：从公开 `exchangeInfo` 获取实际现货交易对目录，过滤非交易状态及不允许现货的条目；按代码、基础币种、报价币种及部分名称匹配，支持一次字符差异或相邻字符交换。目录缓存 15 分钟，不附带模拟品种。
-- 已添加（含第三方）：搜索当前保存的品种、预置品种及已验证第三方接口映射。当前标准第三方 REST 行情配置没有通用的远端搜索协议，因此不会宣称已经搜索该供应商的全部目录。Eastmoney 仍只提供既有沪深 300 适配。
+- 第三方来源：在设置中配置 GET 搜索 API、参数和字段映射。支持远程关键词查询，以及远程目录获取后匹配；不限制在手工映射的品种内。详见 [第三方远程搜索配置](custom-data-sources.md#远程品种搜索)。
+- Eastmoney：查询公开品种建议接口，支持沪深股票和指数的代码、名称检索；按上游 QuoteID 保留交易所身份。
+- 已添加（含第三方）：仅搜索已经保存到本机的品种，离线可用。
 
 精确代码、前缀、包含名称和近似候选依次排序；同等相关度兼顾不同来源。中文或英文名称能否找到，取决于来源实际提供的名称，不提供任意语言翻译。Binance 搜索主体是交易对代码，不承诺支持每个币种的中文别名。
 
@@ -29,8 +31,10 @@ TradingView、Yahoo 的网页搜索接口可能调整或限流；实现设置超
 
 `GET /api/market/search?q=Apple&source=all&category=all&limit=50`
 
-`source` 为 `all/tradingview/binance/yahoo`；类别见界面。查询 1–80 字符，`limit` 为 1–100。响应包含 `results`、各来源的 `sources` 状态、`partial` 和 `limited`。单个来源失败不会删除其他来源结果。个人 Web 部署沿用网站登录保护，桌面内置服务沿用私有访问令牌。
+`source` 为 `all/tradingview/binance/yahoo/eastmoney` 或已通过行情及搜索验证的 `custom_<16位十六进制>` 来源 ID；类别见界面。查询 1–80 字符，`limit` 为 1–100。响应包含 `results`、各来源的 `sources` 状态、`partial` 和 `limited`。单个来源失败不会删除其他来源结果。个人 Web 部署沿用网站登录保护，桌面内置服务沿用私有访问令牌。
 
 自动测试覆盖数据解析、合约身份、目录缓存、匹配排序、输入边界、部分失败、重复请求合并、快速输入及关闭窗口后的迟到响应。实际浏览器验证中文名称、英文公司名、交易对片段、选择主图、添加叠加和名称保存恢复。
 
 参考：[Binance Exchange information](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/general)、[TradingView Symbol Search 交互说明](https://www.tradingview.com/charting-library-docs/latest/ui_elements/Symbol-Search/)。品种搜索与行情解析分开验证的方式也参考 OpenChart 的 TradingView、Binance、Yahoo symbology 实现；没有导入其账户资料。
+
+2026-12-06 本地 Web 验证：通过设置页保存 Binance GET 行情与远程目录配置（只手工映射 BTCUSDT），搜索未配置的 SOLUSDT、BNBUSDT 并加入主图、叠加，分别加载 500 根真实柱；刷新保留图表与名称。该增量已包含在 0.9.0 公开 Web 源码及桌面包中。

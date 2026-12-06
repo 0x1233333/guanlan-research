@@ -40,10 +40,10 @@ await ai.close();
 
 ```js
 mountAISettings(container, { onSaved, onClose });
-mountAIResearch(container, { getContext, onSettings, onSave, onResult });
+mountAIResearch(container, { getContext, onSettings, onSave, onResult, onEvent });
 ```
 
-两者返回 `refresh()` / `destroy()`。`getContext({signal})` 提供真实行情、来源和本地统计；即使宿主忽略该 signal，取消后也不会继续提交晚到的上下文。`onSave` / `onResult` 收到 `{body,question,provider,model,sources,generatedAt,kind:'ai-generated'}`。保存按钮在写入期间锁定，成功后禁止重复保存同一结果；失败可重试。
+两者返回 `refresh()` / `destroy()`；研究组件还支持 `runSelection(context)` 与只读 `showResult(result)`。`getContext({signal})` 提供真实行情、来源和本地统计；即使宿主忽略该 signal，取消后也不会继续提交晚到的上下文。`onSave` / `onResult` 收到 `{body,question,provider,model,sources,generatedAt,kind:'ai-generated'}`。保存按钮在写入期间锁定，成功后禁止重复保存同一结果；失败可重试。
 
 提供方切换立即清空上一提供方的模型列表并禁用运行，旧请求结果不能覆盖新选择。研究开始前固定提供方、模型与问题；准备上下文时已可取消；研究中禁用配置切换。关闭组件后到达的创建响应会取消对应后台任务。设置页在请求中锁定输入，连接响应还有独立的版本校验。窄面板内整块研究内容可以滚动。
 
@@ -53,11 +53,11 @@ mountAIResearch(container, { getContext, onSettings, onSave, onResult });
 
 CLI 路径可由设置、`GUANLAN_CODEX_PATH` / `GUANLAN_ANTIGRAVITY_PATH`、PATH 或已存在的应用可执行文件发现。OpenChart 管理目录仅枚举可执行文件位置；应用设置、token 文件和钥匙串不被本模块读取。身份验证由正式 CLI 自己处理。Antigravity 路径是正式 CLI 联动，不声称操控其 GUI 会话，也不依赖私有 GUI API。
 
-研究使用独立临时工作目录，问题通过 stdin 传入，`spawn` 不启用 shell。Codex 启用 read-only sandbox、关闭 shell 工具并忽略用户配置；Antigravity 启用其 CLI sandbox，不使用权限绕过，也不注入 MCP 或修改其 allow rules。两者检测到支持识别的工具调用事件后中止研究。此检测不是所有 CLI 工具副作用的完整安全证明。尤其 Antigravity 实测提示在禁用斜杠命令时 `--mode plan` 不生效，因此不能把该标志当作强制只读策略。
+研究使用独立临时目录，问题通过 stdin 传入，`spawn` 不启用 shell。Codex 在普通及区间研究均开启 `--search`。Antigravity 允许正式 `search_web`、`read_url_content`、`finish`，以及本次网页读取步骤产生的缓存文件 `view_file`；不再因为正常网页工具调用而中止。依据用户启用网页研究的要求，为正式 CLI 添加 `read_url(*)` 权限，保留已有设置及 deny/ask 规则；没有开启全部工具权限绕过。两者仍使用各自 sandbox，与投研无关的命令、MCP 和文件操作不自动开放。Antigravity 的 `--mode plan` 在禁用斜杠命令时不生效，不把它当强制只读策略。兼容 API 模型通过公共新闻检索与服务器原文读取获得相同证据，避免依赖某一家专用网页工具。
 
-每个任务默认 120 秒，可配置 10–600 秒；最多 3 个并发任务。取消/超时会停止子进程，macOS/Linux 使用进程组终止；Windows 子进程树完整终止尚未实测。后端只接受 loopback Host，拒绝跨站请求，写入操作要求 JSON。API 只允许 HTTPS 或 loopback HTTP，不跟随重定向携带凭据。
+普通研究默认 120 秒，可配置 10–600 秒；区间新闻研究独立默认 300 秒，可配置 60–900 秒；最多 3 个并发任务。取消/超时会停止子进程，macOS/Linux 使用进程组终止；Windows 子进程树完整终止尚未实测。后端只接受 loopback Host，拒绝跨站请求，写入操作要求 JSON。API 只允许 HTTPS 或 loopback HTTP，不跟随重定向携带凭据。
 
-研究输入是当前附带的数据快照；0.7.0 支持图上选择两个时间点，只提交选区内的真实行情、来源和统计，详见[区间分析](web-analysis-update.md#ai-区间分析)。不提供自动新闻抓取、网页检索、下单、常驻定时研究或对话历史续接。回答标注来源和模型，模型推断仍应与观察数据区分。CLI 默认模型未被协议明确返回时标为 `CLI default`，不猜测具体模型身份。
+研究输入是当前附带的数据快照；0.7.0 支持图上选择两个时间点，只提交选区内的真实行情、来源和统计，详见[区间分析](web-analysis-update.md#ai-区间分析)。0.9.0 的 Web 和桌面端增加区间消息检索、Codex 网页核验、Antigravity / API 原文证据校验与图上新闻标记，详见 [区间新闻研究](range-news-analysis.md)。不提供下单、常驻定时研究或对话历史续接。回答标注来源和模型，模型推断仍应与观察数据区分。CLI 默认模型未被协议明确返回时标为 `CLI default`，不猜测具体模型身份。
 
 ## 核查来源
 

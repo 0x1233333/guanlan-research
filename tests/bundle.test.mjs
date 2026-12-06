@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-test('shipped browser bundle shares one registry containing all 110 researched tool IDs',()=>{
+test('shipped browser bundle shares one registry containing all 110 researched tool IDs plus generated news annotations',()=>{
   const context=vm.createContext({console,setTimeout,clearTimeout});
   vm.runInContext(fs.readFileSync('prototype/vendor/vela.global.min.js','utf8'),context);
   vm.runInContext(fs.readFileSync('prototype/vendor/vela-zh-cn.js','utf8'),context);
@@ -12,9 +12,9 @@ test('shipped browser bundle shares one registry containing all 110 researched t
   assert.equal(typeof context.VelaAnalysis.installAnalysisData,'function');
   const registered=Array.from(context.Vela.drawingTypes(),t=>t.type);
   const researched=JSON.parse(fs.readFileSync('docs/dmcharts-drawing-catalog.json','utf8'));
-  const expected=[...new Set([...researched.dmTools,...researched.coreTools].map(tool=>tool.type)),'airange'];
-  assert.equal(expected.length,110);
-  assert.equal(registered.length,110,'registrations must not contain duplicated IDs');
+  const expected=[...new Set([...researched.dmTools,...researched.coreTools].map(tool=>tool.type)),'airange','ainews'];
+  assert.equal(expected.length,111);
+  assert.equal(registered.length,111,'registrations must not contain duplicated IDs');
   assert.deepEqual(registered.sort(),expected.sort(),'no researched tool may be silently omitted or replaced by a differently named tool');
   assert.equal(context.VelaExtras.catalog.length,31);
   assert.equal(context.VelaExtras.remaining.length,0);

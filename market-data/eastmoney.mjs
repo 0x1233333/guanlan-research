@@ -1,15 +1,17 @@
-import { fetchJSON, finite, MarketError, validateBars } from './common.mjs';
+import {unsupportedTimeframeMessage} from '../prototype/timeframes.js';
+import { finite, MarketError, validateBars, aggregateYearlyBars } from './common.mjs';
+import {eastmoneyRequest,eastmoneyNetworkError} from './eastmoney-network.mjs';
 
 const KLINE='https://push2his.eastmoney.com/api/qt/stock/kline/get';
 const QUOTE='https://push2.eastmoney.com/api/qt/stock/get';
 const MINUTES={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60};
-const KLT={'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'60','1d':'101','1w':'102'};
+const KLT={'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'60','1d':'101','1w':'102','1mo':'103','1y':'103'};
 const headers={'User-Agent':'Mozilla/5.0',Accept:'application/json',Referer:'https://quote.eastmoney.com/'};
 
 async function fetchQuote(query){
   let endpoint=new URL(`${QUOTE}?${query}`),delayed=false;
   for(let hops=0;hops<3;hops++){
-    let response;try{response=await fetch(endpoint,{headers,redirect:'manual',signal:AbortSignal.timeout(10000)});}catch{throw new MarketError('EASTMONEY_QUOTE_NETWORK','Eastmoney 报价请求失败或超时');}
+    const response=await eastmoneyRequest(endpoint,{headers,timeout:2500});
     if([301,302,303,307,308].includes(response.status)){
       const target=new URL(response.headers.get('location')||'',endpoint);
       if(target.protocol!=='https:'||!['push2.eastmoney.com','push2delay.eastmoney.com'].includes(target.hostname)||target.pathname!=='/api/qt/stock/get'||target.username||target.password||target.port)throw new MarketError('EASTMONEY_QUOTE_REDIRECT','Eastmoney 报价重定向不在已验证来源内');
@@ -39,6 +41,7 @@ export function eastmoneyBarTime(label,timeframe){
   if(m[2])return null;
   if(timeframe==='1d')return stamp/1000;
   if(timeframe==='1w'){const weekday=new Date(stamp+8*3600000).getUTCDay();return stamp/1000-((weekday+6)%7)*86400;}
+  if(timeframe==='1mo')return Date.parse(`${m[1].slice(0,7)}-01T09:30:00+08:00`)/1000;
   return null;
 }
 export function parseEastmoneyRows(rows,timeframe){
@@ -58,35 +61,54 @@ export function aggregateChinaTradingDay(bars){
   }
   return {bars:[...groups.values()].map(g=>g.bar),partialBuckets:[...groups.values()].filter(g=>g.observations<4).length};
 }
+export function eastmoneyHistoryQuery({symbol,timeframe,limit,to}){
+  if(!KLT[timeframe])throw new MarketError('SOURCE_TIMEFRAME',unsupportedTimeframeMessage('Eastmoney',timeframe),400);
+  let end='20500101';
+  if(to!==undefined){
+    const local=new Date(to*1000+8*3600000);if(!Number.isFinite(local.getTime()))throw new MarketError('INVALID_RANGE','历史截止时间无效',400);
+    let key=eastmoneyBarTime(local.toISOString().slice(0,10),timeframe==='4h'?'1d':timeframe==='1y'?'1mo':timeframe);
+    if(timeframe==='1y')key=Date.parse(`${local.getUTCFullYear()}-01-01T09:30:00+08:00`)/1000;
+    if(!MINUTES[timeframe]&&to<=key){local.setTime((key-86400+8*3600)*1000);if(timeframe==='4h')local.setUTCHours(23,59,59,0);}
+    end=local.toISOString().slice(0,MINUTES[timeframe]||timeframe==='4h'?19:10).replace(/[-T:]/g,'');
+  }
+  const requestLimit=timeframe==='4h'?Math.min(4000,limit*4+3):timeframe==='1y'?Math.min(12000,limit*12+11):limit;
+  return new URLSearchParams({secid:symbol,ut:'fa5fd1943c7b386f172d6893dbfba10b',klt:KLT[timeframe],fqt:'0',lmt:String(requestLimit),end,fields1:'f1,f2,f3,f4,f5,f6',fields2:'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61'});
+}
+async function fetchHistory(query){
+  let response;try{response=await eastmoneyRequest(`${KLINE}?${query}`,{headers});if(response.status>=300&&response.status<400)throw new MarketError('EASTMONEY_HISTORY_REDIRECT','Eastmoney 历史接口发生未支持的重定向，未将其他页面当行情');if(!response.ok)throw new MarketError(response.status===429?'RATE_LIMIT':'EASTMONEY_HISTORY_HTTP',`Eastmoney 历史接口返回 HTTP ${response.status}`,response.status===429?429:502);const text=await response.text();if(text.length>8000000)throw new MarketError('EASTMONEY_SIZE','Eastmoney 历史响应过大');try{return JSON.parse(text);}catch{throw new MarketError('EASTMONEY_FORMAT','Eastmoney 历史响应不是有效 JSON');}}catch(e){if(e instanceof MarketError)throw e;throw eastmoneyNetworkError(e);}
+}
 export async function fetchEastmoney({mapping,timeframe,limit,from,to}){
-  if(mapping.symbol!=='1.000300')throw new MarketError('SOURCE_UNSUPPORTED','Eastmoney 当前只适配沪深 300 指数',400);
-  const requestLimit=timeframe==='4h'?Math.min(4000,limit*4+3):limit;
-  const query=new URLSearchParams({secid:mapping.symbol,klt:KLT[timeframe],fqt:'0',lmt:String(requestLimit),end:to===undefined?'20500101':new Date(to*1000+8*3600000).toISOString().slice(0,19).replace(/[-T:]/g,''),fields1:'f1,f2,f3,f4,f5,f6',fields2:'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61'});
+  const match=/^([01])\.(\d{6})$/.exec(mapping.symbol);if(!match)throw new MarketError('SOURCE_UNSUPPORTED','Eastmoney 需要沪深证券代码（如 1.600519）',400);
+  const query=eastmoneyHistoryQuery({symbol:mapping.symbol,timeframe,limit,to});
   const qquery=new URLSearchParams({secid:mapping.symbol,fields:'f43,f57,f58,f60,f86,f169,f170',fltt:'2',invt:'2'});
   const [history,quoteResult]=await Promise.all([
-    fetchJSON(`${KLINE}?${query}`,{headers}),
-    fetchQuote(qquery).catch(error=>({error})),
+    fetchHistory(query),
+    to===undefined?fetchQuote(qquery).catch(error=>({error})):Promise.resolve({}),
   ]);
-  if(history.rc!==0||!history.data||history.data.code!=='000300'||history.data.market!==1||!Array.isArray(history.data.klines))throw new MarketError('EASTMONEY_NO_DATA','Eastmoney 未返回预期的沪深 300 K 线，未用其他指数替换');
-  const parsed=parseEastmoneyRows(history.data.klines,timeframe==='4h'?'1h':timeframe),validated=validateBars(parsed);
+  if(history.rc!==0||!history.data||history.data.code!==match[2]||Number(history.data.market)!==Number(match[1])||!Array.isArray(history.data.klines))throw new MarketError('EASTMONEY_NO_DATA','Eastmoney 未返回该代码对应的 K 线，未用其他指数替换');
+  const parsed=parseEastmoneyRows(history.data.klines,timeframe==='4h'?'1h':timeframe==='1y'?'1mo':timeframe),validated=validateBars(parsed);
+  if(parsed.length&&!validated.bars.length)throw new MarketError('EASTMONEY_INVALID_BARS','Eastmoney 返回的 K 线时间或 OHLC 无效，未作为历史终点处理');
   let bars=validated.bars;
-  const warnings=['Eastmoney 指数 volume 原始单位/构成未确认；保留源值，不能当作已确认的集中市场成交量。','Eastmoney 公开接口未声明具体延迟，不以最新抓取时间冒充实时行情。'];
+  const warnings=['Eastmoney volume 原始单位/构成未确认；保留源值，不能当作已确认的集中市场成交量。','Eastmoney 公开接口未声明具体延迟，不以最新抓取时间冒充实时行情。'];
   if(validated.rejected)warnings.push(`Eastmoney 剔除 ${validated.rejected} 条无效 OHLC/时间；未补线。`);
   if(timeframe==='4h'){
     const aggregated=aggregateChinaTradingDay(bars);bars=aggregated.bars;
     warnings.push('4h 为沪深市场 4 个交易小时的聚合（09:30–11:30、13:00–15:00），由实际 1h 柱按交易日合并；跨午休，不是连续 4 个钟表小时。');
     if(aggregated.partialBuckets)warnings.push(`${aggregated.partialBuckets} 个聚合桶不足 4 根小时柱（范围截断/当前未完成）；只使用实际返回数据。`);
   }
+  if(timeframe==='1y'){bars=aggregateYearlyBars(bars,8).map(b=>({...b,time:Date.parse(`${new Date((b.time+8*3600)*1000).getUTCFullYear()}-01-01T09:30:00+08:00`)/1000}));warnings.push('年线由实际月线按北京时间自然年聚合，以 1 月 1 日 09:30 为周期键，不表示当日开市；上市首年和当前年份可能不完整。');}
   if(timeframe==='1m')warnings.push('Eastmoney 1m 实测仅返回最近一个交易日，可能忽略请求 lmt；只截取实际返回的最近柱，无法补齐更早历史。');
   if(timeframe==='1w')warnings.push('周线以供应商周末日期对应周的周一 09:30 作为周期键；不表示该周周一一定开市，未生成额外行情。');
+  bars=bars.filter(b=>(from===undefined||b.time>=from)&&(to===undefined||b.time<to)).slice(-limit);
+  if(!bars.length)throw new MarketError('EASTMONEY_HISTORY_END','该标的在所请求截止时间之前没有可用历史 K 线，可能已到上市起点',404);
   const q=quoteResult.value?.data,price=finite(q?.f43),time=finite(q?.f86);
   let quote=null;
-  if(q?.f57==='000300'&&price!==null&&time!==null&&time>0)quote={price,change:finite(q.f169),changePercent:finite(q.f170),time:Math.floor(time),timeMeaning:'source_update',basis:'Eastmoney 报价 f43/f169/f170；f86 为源更新时间，非逐笔成交时间'};
+  if(q?.f57===match[2]&&price!==null&&time!==null&&time>0)quote={price,change:finite(q.f169),changePercent:finite(q.f170),time:Math.floor(time),timeMeaning:'source_update',basis:'Eastmoney 报价 f43/f169/f170；f86 为源更新时间，非逐笔成交时间'};
   else warnings.push('Eastmoney 报价接口没有可验证的价格与源时间；使用最后一根真实 K 线及柱开盘时间，不虚构当前报价。');
   if(quoteResult.delayed)warnings.push('Eastmoney 将报价请求重定向至其 push2delay 延迟行情域；没有提供确切延迟秒数。');
-  return {rangeRequestSupported:timeframe!=='1m',bars,quote,warnings,url:'https://quote.eastmoney.com/zs000300.html',instrument:'沪深 300 指数 · Eastmoney',
+  return {rangeRequestSupported:timeframe!=='1m',bars,quote,warnings,url:`https://quote.eastmoney.com/${match[1]==='1'?'sh':'sz'}${match[2]}.html`,instrument:`${history.data.name||mapping.symbol} · Eastmoney`,
     delay:{status:quoteResult.delayed?'delayed':'unknown',seconds:null,label:quoteResult.delayed?'Eastmoney · 报价经延迟行情域（秒数未知）':'Eastmoney · 来源未声明具体延迟'},
-    limits:{maxBars:1000,history:timeframe==='1m'?'最近一个交易日；实际以 coverage 为准':timeframe==='4h'?'请求最多 4000 根原生小时柱聚合；历史深度以实际 coverage 为准':'最近 limit 根；分钟/日周线历史深度由 Eastmoney 决定，暂不支持 from/to 分页',refreshSeconds:30},
-    metadata:{timezone:'Asia/Shanghai',session:'09:30-11:30,13:00-15:00',sessionFormat:'hours',sessionDays:'1,2,3,4,5',sessionDaysConvention:'ISO weekday Monday=1',sessionCalendar:'交易日仍以供应商返回为准；未内置假日表',volumeKind:null,volumeUnit:'unknown',barTimeMeaning:'period_start',barTimePolicy:timeframe==='1w'?'week_monday_0930':timeframe==='1d'?'trading_day_0930':timeframe==='4h'?'first_observed_hour_in_trading_day':'vendor_period_end_minus_interval'},
+    limits:{maxBars:1000,history:timeframe==='1m'?'最近一个交易日；实际以 coverage 为准':timeframe==='4h'?'请求最多 4000 根原生小时柱聚合；历史深度以实际 coverage 为准':'支持按历史截止时间补载；实际深度及上市起点以返回数据为准',refreshSeconds:30},
+    metadata:{adjustment:'unadjusted',historyEndpoint:KLINE,timezone:'Asia/Shanghai',session:'09:30-11:30,13:00-15:00',sessionFormat:'hours',sessionDays:'1,2,3,4,5',sessionDaysConvention:'ISO weekday Monday=1',sessionCalendar:'交易日仍以供应商返回为准；未内置假日表',volumeKind:null,volumeUnit:'unknown',barTimeMeaning:'period_start',barTimePolicy:timeframe==='1y'?'year_january_01_0930':timeframe==='1mo'?'month_first_day_0930':timeframe==='1w'?'week_monday_0930':timeframe==='1d'?'trading_day_0930':timeframe==='4h'?'first_observed_hour_in_trading_day':'vendor_period_end_minus_interval'},
   };
 }

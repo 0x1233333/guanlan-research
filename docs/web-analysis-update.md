@@ -23,3 +23,5 @@ Binance 使用 `startTime/endTime`；Yahoo 使用 `period1/period2`；TradingVie
 请求只含选区内已加载的真实行情、原始价格、来源、周期和完整区间统计，不把区间之后的 K 线送入选区研究。超过 800 根时按相邻真实柱聚合，保留整个选区及全量最高/最低统计，并明确标注聚合粒度。范围超出已加载历史时标注 partial。结果使用既有 AI 面板，可取消、重新研究和保存到笔记；笔记保留选区时间和绘图 ID。
 
 交互与有界上下文思路参考 MIT OpenChart 的 `chart-explain-drawings.tsx`、`chart-explain-range.ts`，实现接入本项目 Vela 绘图及既有 AI 服务，没有复制其账户数据。
+
+0.9.0 补全消息检索和图上事件标记，适用于公开 Web 源码及桌面包；点击标记可查看报道时间、事实、关联分析及来源链接，研究及标记保存在原选区和共享绘图存储中。详见 [区间新闻研究](range-news-analysis.md)。

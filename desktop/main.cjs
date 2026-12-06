@@ -1,4 +1,4 @@
-const {app,BrowserWindow,protocol,net,utilityProcess,ipcMain,Menu,dialog,shell,screen}=require('electron');
+const {app,BrowserWindow,protocol,net,utilityProcess,ipcMain,Menu,dialog,shell,screen,session}=require('electron');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
@@ -31,7 +31,12 @@ async function startBackend(){
 async function stopBackend(){const child=backend;backend=null;backendOrigin=null;if(!child)return;await new Promise(resolve=>{const timer=setTimeout(()=>{child.kill();resolve();},5000);child.once('exit',()=>{clearTimeout(timer);resolve();});try{child.postMessage({type:'shutdown'});}catch{clearTimeout(timer);resolve();}});}
 async function restartBackend(){if(restarting)return;restarting=true;try{await verification.closeAll();await stopBackend();await startBackend();mainWindow?.reload();}catch(e){dialog.showErrorBox('服务重启失败',e.message);}finally{restarting=false;}}
 async function start(){
-  await fs.mkdir(app.getPath('userData'),{recursive:true});await startBackend();
+  await fs.mkdir(app.getPath('userData'),{recursive:true});
+  // Complete before the first navigation: an old worker may otherwise serve the
+  // previous app bundle. Do not clear IndexedDB, localStorage, cookies or files.
+  await session.defaultSession.clearStorageData({origin,storages:['serviceworkers','cachestorage']});
+  report.checks.pageCachesCleared=true;
+  await startBackend();
   protocol.handle('guanlan',async request=>{
     const url=new URL(request.url);if(url.hostname!=='app'||!backendOrigin)return new Response('Service unavailable',{status:503});
     const headers=new Headers(request.headers);for(const name of ['host','origin','referer','cookie','connection','content-length','sec-fetch-site'])headers.delete(name);headers.set('origin',backendOrigin);headers.set('x-guanlan-desktop',privateToken);
@@ -39,7 +44,8 @@ async function start(){
   });
   let bounds;try{bounds=JSON.parse(await fs.readFile(path.join(app.getPath('userData'),'window.json'),'utf8'));}catch{}
   const display=screen.getPrimaryDisplay().workAreaSize;
-  mainWindow=new BrowserWindow({title:'观澜研究终端',width:Math.min(bounds?.width||1440,display.width),height:Math.min(bounds?.height||940,display.height),minWidth:860,minHeight:600,show:!selfTest,backgroundColor:'#101820',icon:path.join(root,'icon.png'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+  mainWindow=new BrowserWindow({title:'观澜研究终端',width:Math.min(bounds?.width||1440,display.width),height:Math.min(bounds?.height||940,display.height),minWidth:860,minHeight:600,show:false,backgroundColor:'#101820',icon:path.join(root,'icon.png'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+  mainWindow.once('ready-to-show',()=>{mainWindow.maximize();mainWindow.show();});
   mainWindow.webContents.session.setPermissionRequestHandler((_wc,permission,callback)=>callback(permission==='persistent-storage'));
   mainWindow.webContents.setWindowOpenHandler(({url})=>{void external(url);return {action:'deny'};});
   mainWindow.webContents.on('will-navigate',(event,url)=>{if(!url.startsWith(`${origin}/`)){event.preventDefault();void external(url);}});
@@ -69,6 +75,10 @@ async function runSelfTest(){if(testing)return;testing=true;try{
   if(!report.checks.sqliteRestored)await backendJSON('/api/sync/exchange',{version:1,deviceId:'desktop-self-test',cursor:first.cursor,operations:[{id:'note:desktop-smoke',kind:'note',scope:'notes',value:{id:'desktop-smoke',title:'桌面启动自检',body:'仅供打包验证'},deleted:false,baseRev:0,opId:'desktop-smoke-operation'}]},token);
   report.checks.sqliteWrite=true;
   const denied=await fetch(`${backendOrigin}/api/health`);report.checks.privateBackend=denied.status===403;
+  report.checks.windowMaximized=mainWindow.isMaximized();report.checks.windowNotFullscreen=!mainWindow.isFullScreen();
+  if(!report.checks.windowMaximized||!report.checks.windowNotFullscreen)throw Error('启动窗口未处于最大化普通窗口状态');
+  report.checks.upgradeStorage=await require('./self-test.cjs').checkUpgradeStorage(mainWindow);
+  mainWindow.webContents.session.flushStorageData();
 }catch(error){report.errors.push(error.message);}finally{report.finished=true;await writeReport();app.quit();}}
 async function writeReport(){await fs.mkdir(path.dirname(selfTest),{recursive:true});await fs.writeFile(selfTest,JSON.stringify({...report,verifiedAt:new Date().toISOString()},null,2));}
 app.on('window-all-closed',()=>app.quit());

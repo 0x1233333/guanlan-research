@@ -1,8 +1,10 @@
 {
   "name": "guanlan-research-prototype",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "MIT",
-  "engines": {"node": ">=24.0.0"},
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "private": true,
   "type": "module",
   "description": "多市场真实行情、绘图与研究终端",
@@ -21,6 +23,8 @@
   },
   "dependencies": {
     "@luxalgo/vela": "0.11.0",
+    "https-proxy-agent": "^7.0.6",
+    "proxy-from-env": "^1.1.0",
     "ws": "8.23.1"
   },
   "devDependencies": {

@@ -2,6 +2,7 @@ import {openLocalStore} from './local-store.js';
 import {clone,stableJSON,validEntity,drawingEntity,scopeFromLegacy,SYNC_VERSION} from './sync-protocol.js';
 const uuid=()=>crypto.randomUUID();
 const fields=e=>({id:e.id,kind:e.kind,scope:e.scope,value:e.deleted?null:clone(e.value),deleted:!!e.deleted});
+const remapDrawing=(drawing,id,resolve)=>{const d={...clone(drawing),id};if(d.props?.alertDrawingId)d.props.alertDrawingId=resolve(d.props.alertDrawingId);if(d.props?.aiResearch?.drawingId)d.props.aiResearch.drawingId=resolve(d.props.aiResearch.drawingId);if(d.props?.event?.drawingId)d.props.event.drawingId=resolve(d.props.event.drawingId);return d;};
 export function normalizeSyncURL(value,{allowHTTP=false,origin=globalThis.location?.origin}={}){
   const u=new URL(value);if(origin==='guanlan://app'&&u.protocol==='guanlan:'&&u.hostname==='app'&&!u.port&&['','/'].includes(u.pathname)&&!u.search&&!u.hash&&!u.username&&!u.password)return 'guanlan://app';if(u.username||u.password||u.search||u.hash)throw Error('服务器地址不能包含账户、查询参数或片段');
   if(!['http:','https:'].includes(u.protocol))throw Error('需要 HTTP 或 HTTPS 地址');
@@ -21,14 +22,47 @@ export class PersonalSync{
   persistMeta(extra=[]){return this.save([...extra,{store:'meta',key:'sync',value:clone(this.meta)}]);}
   async flush(){await this.queue.catch(()=>{});if(this.failedWrites.length)await this.save([]);else await this.queue;if(this.storageError)throw Error(this.storageError);}
   list(kind,scope){return [...this.entities.values()].filter(e=>!e.deleted&&e.kind===kind&&(scope==null||e.scope===scope)).map(e=>clone(e.value));}
-  drawings(scope){return {version:1,drawings:this.list('drawing',scope)};}
+  // Read old period-scoped records in place. Edits/deletions retain their original
+  // entity IDs/revisions: no copy migration can resurrect a deleted drawing.
+  drawingEntries(scope){
+    if(!scope?.includes(':all:'))return [...this.entities.values()].filter(e=>e.kind==='drawing'&&e.scope===scope).map(e=>({id:e.value?.id,records:[e]}));
+    const family=scope.replace(':all:',':'),groups=new Map();
+    for(const e of this.entities.values()){
+      if(e.kind!=='drawing'||e.scope.replace(/:[^:]+:/,':')!==family)continue;
+      const id=e.value?.id||decodeURIComponent(e.id.slice(e.id.lastIndexOf(':')+1));
+      if(!groups.has(id))groups.set(id,[]);groups.get(id).push(e);
+    }
+    const entries=[];
+    for(const [id,records]of groups){
+      // Include tombstones when determining aliases so deleting one variant
+      // never changes the identity of the other surviving variant.
+      if(records.length===1)entries.push({id,records});
+      else for(const e of records)entries.push({id:`${id}--${encodeURIComponent(e.scope)}`,records:[e]});
+    }
+    return entries;
+  }
+  drawings(scope){const entries=this.drawingEntries(scope),references=new Map(entries.flatMap(({id,records})=>records.map(r=>[`${r.scope}\0${r.value?.id}`,id])));return {version:1,drawings:entries.flatMap(({id,records})=>{const e=records.find(r=>!r.deleted);return e?[remapDrawing(e.value,id,ref=>references.get(`${e.scope}\0${ref}`)||ref)]:[]})};}
   set(entity,{baseRev}={}){validEntity(entity);const old=this.entities.get(entity.id);if(old&&stableJSON(fields(old))===stableJSON(fields(entity)))return this.queue;
     const record={...fields(entity),rev:old?.rev||0},op={...fields(entity),id:entity.id,opId:uuid(),baseRev:baseRev??this.outbox.get(entity.id)?.baseRev??record.rev};
     this.entities.set(record.id,record);this.outbox.set(op.id,op);this.notify();
     return this.save([{store:'entities',key:record.id,value:record},{store:'outbox',key:op.id,value:op}]);
   }
-  revisions(scope){return Object.fromEntries([...this.entities.values()].filter(e=>e.kind==='drawing'&&e.scope===scope).map(e=>[e.id,e.rev]));}
-  setDrawings(scope,doc,{previous,baseRevs={}}={}){const drawings=Array.isArray(doc?.drawings)?doc.drawings:[],ids=new Set(),before=new Map((previous?.drawings||this.list('drawing',scope)).map(d=>[d.id,d])),jobs=[];for(const drawing of drawings){if(!drawing.id)continue;const e=drawingEntity(scope,drawing);ids.add(drawing.id);if(stableJSON(before.get(drawing.id))!==stableJSON(drawing))jobs.push(this.set(e,{baseRev:this.outbox.get(e.id)?.baseRev??baseRevs[e.id]}));}for(const drawing of before.values())if(!ids.has(drawing.id)){const e=drawingEntity(scope,drawing);jobs.push(this.set({...e,value:null,deleted:true},{baseRev:this.outbox.get(e.id)?.baseRev??baseRevs[e.id]}));}return Promise.all(jobs);}
+  revisions(scope){return Object.fromEntries(this.drawingEntries(scope).flatMap(e=>e.records.map(r=>[r.id,r.rev])));}
+  setDrawings(scope,doc,{previous,baseRevs={}}={}){
+    const drawings=Array.isArray(doc?.drawings)?doc.drawings:[],before=new Map((previous?.drawings||this.drawings(scope).drawings).map(d=>[d.id,d])),bindings=new Map(this.drawingEntries(scope).map(e=>[e.id,e.records])),ids=new Set(),jobs=[];
+    const originalRef=ref=>bindings.get(ref)?.[0]?.value?.id||ref;
+    const write=(drawing,deleted=false)=>{
+      const records=bindings.get(drawing.id)||[drawingEntity(scope,drawing)];
+      for(const record of records){
+        const originalId=record.value?.id||decodeURIComponent(record.id.slice(record.id.lastIndexOf(':')+1));
+        const e={...fields(record),value:deleted?null:remapDrawing(drawing,originalId,originalRef),deleted};
+        jobs.push(this.set(e,{baseRev:this.outbox.get(e.id)?.baseRev??baseRevs[e.id]}));
+      }
+    };
+    for(const drawing of drawings){if(!drawing.id)continue;ids.add(drawing.id);if(stableJSON(before.get(drawing.id))!==stableJSON(drawing))write(drawing);}
+    for(const drawing of before.values())if(!ids.has(drawing.id))write(drawing,true);
+    return Promise.all(jobs);
+  }
   putNote(note,options){const value={...clone(note),id:note.id||uuid()};return this.set({id:`note:${value.id}`,kind:'note',scope:'notes',deleted:false,value},options).then(()=>value);}
   removeNote(id){const e=this.entities.get(`note:${id}`);return e?this.set({...fields(e),value:null,deleted:true}):Promise.resolve();}
   async migrate(state){
@@ -36,7 +70,7 @@ export class PersonalSync{
     const docs=new Map();
     for(const [key,document]of Object.entries(state.drawings||{})){const scope=scopeFromLegacy(key);for(const drawing of document?.drawings||[]){if(!drawing.id)continue;const entity=drawingEntity(scope,drawing),existing=docs.get(entity.id);if(existing&&stableJSON(existing.value)!==stableJSON(drawing)){const copy={...clone(drawing),id:uuid()};docs.set(drawingEntity(scope,copy).id,drawingEntity(scope,copy));}else docs.set(entity.id,entity);}}
     for(const note of state.notes||[]){const value={...clone(note),id:note.id||uuid()};docs.set(`note:${value.id}`,{id:`note:${value.id}`,kind:'note',scope:'notes',value,deleted:false});}
-    const writes=[];for(const e of docs.values()){validEntity(e);const record={...e,rev:0},op={...e,opId:uuid(),baseRev:0};writes.push({store:'entities',key:e.id,value:record},{store:'outbox',key:e.id,value:op});}
+    const writes=[];for(const e of docs.values()){if(this.entities.has(e.id))continue;validEntity(e);const record={...e,rev:0},op={...e,opId:uuid(),baseRev:0};writes.push({store:'entities',key:e.id,value:record},{store:'outbox',key:e.id,value:op});}
     const meta={...this.meta,migrated:true};await this.save([...writes,{store:'meta',key:'sync',value:meta}]);this.meta=meta;for(const w of writes)this[w.store].set(w.key,w.value);this.notify();
   }
   async request(path,body,config=this.meta.config){if(!config)throw Error('尚未连接个人同步服务器');if(config.session&&config.url!==globalThis.location?.origin)throw Error('网页会话只能连接当前站点');const response=await this.fetcher(`${config.url}/api/sync/${path}`,{method:body?'POST':'GET',headers:{...(!config.session?{Authorization:`Bearer ${config.token}`}:{ }),...(body?{'Content-Type':'application/json'}:{})},credentials:config.session?'same-origin':'omit',cache:'no-store',signal:AbortSignal.timeout(20000),...(body?{body:JSON.stringify(body)}:{})});let value;try{value=await response.json();}catch{throw Error(`同步服务器响应无效（${response.status}）`);}if(!response.ok||!value.ok)throw Error(value.error?.message||`同步失败（${response.status}）`);return value;}
@@ -44,17 +78,18 @@ export class PersonalSync{
     if(this.busy||this.connecting)throw Error('同步进行中，请稍后连接');this.connecting=true;try{const config={url:normalizeSyncURL(url,{allowHTTP}),...(session?{session:true}:{token:String(token||'').trim()}),allowHTTP};if(!session&&config.token.length<20)throw Error('请填写完整的个人同步密钥');
     const status=await this.request('status',null,config);if(status.version!==SYNC_VERSION)throw Error('同步协议版本不兼容');
     const changes=[];if((this.meta.serverId||this.meta.config?.serverId)!==status.serverId){if(this.conflicts.size)throw Error('请先处理当前服务器的冲突，再切换服务器');this.meta.cursor=0;this.conflicts.clear();changes.push({store:'conflicts',clear:true});for(const e of this.entities.values()){e.rev=0;const op={...fields(e),opId:uuid(),baseRev:0};this.outbox.set(op.id,op);changes.push({store:'entities',key:e.id,value:clone(e)},{store:'outbox',key:op.id,value:op});}}
-    this.meta.serverId=status.serverId;this.meta.config={...config,serverId:status.serverId};this.meta.deviceName=String(deviceName||'本机').slice(0,100);await this.persistMeta(changes);this.notify();}finally{this.connecting=false;}await this.sync();
+    this.meta.supportedKinds=status.supportedKinds||['drawing','note'];this.meta.serverId=status.serverId;this.meta.config={...config,serverId:status.serverId};this.meta.deviceName=String(deviceName||'本机').slice(0,100);await this.persistMeta(changes);this.notify();}finally{this.connecting=false;}await this.sync();
   }
   async disconnect(){if(this.busy)throw Error('同步进行中，请稍后断开');this.meta.config=null;await this.persistMeta();this.notify();}
   async sync(){if(this.busy||this.connecting||!this.meta.config||this.closed)return false;this.busy=true;this.notify();let changed=false;
-    try{await this.flush();let more=true,round=0;while(more&&round++<100){const operations=[];let bytes=0;for(const op of this.outbox.values()){const size=new TextEncoder().encode(JSON.stringify(op)).length;if(operations.length&&(operations.length>=50||bytes+size>8_000_000))break;operations.push(clone(op));bytes+=size;}const result=await this.request('exchange',{version:SYNC_VERSION,serverId:this.meta.config.serverId,deviceId:this.meta.deviceId,deviceName:this.meta.deviceName,cursor:this.meta.cursor,operations});if(result.serverId!==this.meta.config.serverId)throw Error('服务器身份已改变');
+    try{await this.flush();let more=true,round=0;while(more&&round++<100){const operations=[];let bytes=0;for(const op of this.outbox.values()){if(!(this.meta.supportedKinds||['drawing','note']).includes(op.kind))continue;const size=new TextEncoder().encode(JSON.stringify(op)).length;if(operations.length&&(operations.length>=50||bytes+size>8_000_000))break;operations.push(clone(op));bytes+=size;}const result=await this.request('exchange',{version:SYNC_VERSION,serverId:this.meta.config.serverId,deviceId:this.meta.deviceId,deviceName:this.meta.deviceName,cursor:this.meta.cursor,operations});if(result.serverId!==this.meta.config.serverId)throw Error('服务器身份已改变');
+      if(result.supportedKinds)this.meta.supportedKinds=result.supportedKinds;
       const writes=[];for(const ack of result.acknowledgements){const sent=operations.find(o=>o.opId===ack.opId);if(!sent)continue;const pending=this.outbox.get(sent.id);
         if(pending?.opId===sent.opId){this.outbox.delete(sent.id);writes.push({store:'outbox',key:sent.id,remove:true});if(ack.record){this.entities.set(sent.id,ack.record);writes.push({store:'entities',key:sent.id,value:ack.record});}else{this.entities.delete(sent.id);writes.push({store:'entities',key:sent.id,remove:true});}changed=true;}
         else if(pending&&ack.status==='accepted'){pending.baseRev=ack.record.rev;const e=this.entities.get(sent.id);e.rev=ack.record.rev;writes.push({store:'outbox',key:sent.id,value:clone(pending)},{store:'entities',key:sent.id,value:clone(e)});}
       }
       for(const record of result.changes){if(this.outbox.has(record.id))continue;const old=this.entities.get(record.id);if(!old||record.rev>old.rev){this.entities.set(record.id,record);writes.push({store:'entities',key:record.id,value:record});changed=true;}}
-      this.conflicts=new Map(result.conflicts.map(c=>[c.id,c]));writes.push({store:'conflicts',clear:true},...result.conflicts.map(c=>({store:'conflicts',key:c.id,value:c})));this.meta.cursor=result.cursor;this.meta.lastSync=Date.now();await this.persistMeta(writes);this.error='';more=result.hasMore||this.outbox.size>0;
+      this.conflicts=new Map(result.conflicts.map(c=>[c.id,c]));writes.push({store:'conflicts',clear:true},...result.conflicts.map(c=>({store:'conflicts',key:c.id,value:c})));this.meta.cursor=result.cursor;this.meta.lastSync=Date.now();await this.persistMeta(writes);this.error='';more=result.hasMore||[...this.outbox.values()].some(o=>(this.meta.supportedKinds||['drawing','note']).includes(o.kind));
     }return true;
     }catch(e){this.error=e.message;return false;}finally{this.busy=false;this.notify(changed);}
   }
