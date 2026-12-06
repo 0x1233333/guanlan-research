@@ -148,9 +148,27 @@ async function loadProviderBars(asset,tf,range={},source='auto'){
   const result=await fetchBars(asset,intervalFromVela(tf),{source,limit:Math.min(1000,range.limit||1000),from:range.from?range.from/1000:undefined,to:range.to?range.to/1000:undefined});
   return {...result,bars:result.bars.filter(b=>(range.from==null||b.time*1000>=range.from)&&(range.to==null||b.time*1000<range.to))};
 }
+function comparisonSource(id){
+  return assetFromId(id)?.sources[0]?.id||'auto';
+}
+function comparisonSnapshot(id,timeframe){
+  const mapping=assetFromId(id)?.sources[0];
+  const current=getSnapshot(id,timeframe,mapping?.id||'auto');
+  if(!mapping||current?.bars?.length)return current;
+  // A previous auto snapshot is usable only for this exact provider and symbol.
+  const legacy=getSnapshot(id,timeframe,'auto');
+  if(legacy?.bars?.length&&legacy.source?.id===mapping.id&&legacy.source?.symbol===mapping.symbol&&!legacy.source?.proxy){
+    return {...legacy,stale:true,error:current?.error||legacy.error};
+  }
+  return current;
+}
+function comparisonSeries(id,timeframe){
+  const sourceData=comparisonSnapshot(id,timeframe);
+  return {asset:assetById(id),bars:sourceData?.bars||[],sourceData};
+}
 function updateComparisonStatus(index,c,instance=chartInstances[index]){
   const note=$(`[data-chart-index="${index}"] .legend-note`);if(!note)return;
-  const failures=c.comparisons.map(id=>({id,data:getSnapshot(id,c.timeframe)})).filter(x=>!x.data?.bars?.length||x.data.error);
+  const failures=c.comparisons.map(id=>({id,data:comparisonSnapshot(id,c.timeframe)})).filter(x=>!x.data?.bars?.length||x.data.error);
   const comparison=instance?.getComparisonStatus?.();
   const reason={'missing-history':'等待全部品种的真实行情','no-common-range':'品种历史范围没有交集','outside-common-range':'当前视图超出共同历史范围，请点击全部','no-observations-in-view':'当前范围缺少实际交易数据','invalid-baseline':'没有有效比较基准','comparison-renderer-unavailable':'当前图表无法绘制比较','requested-range-unavailable':'该范围没有足够共同历史，请点击全部'}[comparison?.reason]||'当前范围无法比较';
   note.textContent=failures.length?failures.map(x=>`${assetById(x.id).symbol} ${x.data?.bars?.length?'缓存，刷新失败':'未显示，行情未取得'}`).join('；'):comparison?.active&&!comparison.comparable?reason:'主图保留价格与蜡烛 · 叠加线按基准等比例缩放';
@@ -169,10 +187,10 @@ function updateCardFeed(index,c){
 async function loadChartData(index,instance,c,force=false){
   if(!instance||instance.loadingData)return;instance.loadingData=true;
   try{
-    const results=await Promise.allSettled([fetchBars(c.assetId,c.timeframe,{source:c.source||'auto',force}),...c.comparisons.map(id=>fetchBars(id,c.timeframe,{force}))]);
+    const results=await Promise.allSettled([fetchBars(c.assetId,c.timeframe,{source:c.source||'auto',force}),...c.comparisons.map(id=>fetchBars(id,c.timeframe,{source:comparisonSource(id),force}))]);
     if(instance.destroyed||chartInstances[index]!==instance)return;
     const main=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
-    if(main?.bars?.length){instance.update({bars:main.bars,sourceData:main,comparisons:c.comparisons.map(id=>({asset:assetById(id),bars:getBars(id,c.timeframe),sourceData:getSnapshot(id,c.timeframe)}))});}
+    if(main?.bars?.length){instance.update({bars:main.bars,sourceData:main,comparisons:c.comparisons.map(id=>comparisonSeries(id,c.timeframe))});}
     updateCardFeed(index,c);updateRangeControls();renderRibbon();renderWatchlist();if(bottomTab==='sources')renderBottom();
     const failures=results.filter(r=>r.status==='rejected');$('.watchlist-foot>span:nth-child(2)').textContent=failures.length?'部分来源请求失败 · 查看数据来源':'真实报价 · 延迟依来源';
   }finally{instance.loadingData=false;}
@@ -205,7 +223,7 @@ function renderCharts(){
       if(drawingDocument)state.drawings[key]=drawingDocument;
       if(changed&&notify)dirty();
     };
-    const instance=new ChartSurface($(`#chart-surface-${index}`),{asset:assetById(c.assetId),bars:getBars(c.assetId,c.timeframe,c.source||'auto'),sourceData:getSnapshot(c.assetId,c.timeframe,c.source||'auto'),loadBars:(id,tf,range)=>loadProviderBars(id,tf,range,id===c.assetId?(c.source||'auto'):'auto'),comparisons:c.comparisons.map(id=>({asset:assetById(id),bars:getBars(id,c.timeframe,'auto'),sourceData:getSnapshot(id,c.timeframe,'auto')})),mode:state.workspace==='compare'?'compare':'candles',timeframe:c.timeframe,tool:index===state.active?tool:'cursor',magnet,showMA:c.showMA,nativeState,
+    const instance=new ChartSurface($(`#chart-surface-${index}`),{asset:assetById(c.assetId),bars:getBars(c.assetId,c.timeframe,c.source||'auto'),sourceData:getSnapshot(c.assetId,c.timeframe,c.source||'auto'),loadBars:(id,tf,range)=>loadProviderBars(id,tf,range,id===c.assetId?(c.source||'auto'):comparisonSource(id)),comparisons:c.comparisons.map(id=>comparisonSeries(id,c.timeframe)),mode:state.workspace==='compare'?'compare':'candles',timeframe:c.timeframe,tool:index===state.active?tool:'cursor',magnet,showMA:c.showMA,nativeState,
       onCrosshair:(x,point)=>{if(state.sync)chartInstances.forEach((other,i)=>{if(i!==index){if(other.setCrosshairTime&&point?.time!=null)other.setCrosshairTime(point.time);else if(x===null)other.setCrosshair(null);else other.setCrosshair(x);}});},
       onDrawing:()=>{saveNative(instance.getNativeState(),{notify:false});const document=instance.getDrawings();state.drawings[key]=document;if(personalSync&&!applyingShared){void personalSync.setDrawings(scope,document,{previous:instance.syncDocument,baseRevs:instance.syncRevs}).catch(e=>toast(e.message));instance.syncDocument=structuredClone(document);sharedPending=true;if(!pointerBusy)queueMicrotask(applyShared);}dirty();},
       onStateChange:saveNative,
@@ -286,8 +304,8 @@ function renderBottom(){
   $('#note-count').textContent=state.notes.length;$('#notes-tab-count').textContent=state.notes.length;
   if(bottomTab==='notes')$('#bottom-content').innerHTML=`<div class="note-list"><button class="note-card" id="new-note"><b>＋ 新建笔记</b></button>${state.notes.map((n,i)=>`<button class="note-card" data-note="${i}"><b>${escapeHTML(n.title)}</b><small>${escapeHTML(n.symbols)} · ${escapeHTML(n.time)}</small></button>`).join('')}</div>`;
   if(bottomTab==='sources'){
-    const entries=new Map();for(const index of visibleIndices()){const c=configs()[index];for(const assetId of [c.assetId,...c.comparisons]){const source=assetId===c.assetId?(c.source||'auto'):'auto';entries.set(`${assetId}:${c.timeframe}:${source}`,{assetId,timeframe:c.timeframe,source});}}
-    $('#bottom-content').innerHTML=`<div class="source-list">${[...entries.values()].map(c=>{const r=getSnapshot(c.assetId,c.timeframe,c.source);return `<div class="source-item"><strong>${escapeHTML(assetById(c.assetId).name)} · ${escapeHTML(r?.source?.name||'未连接')}</strong>${escapeHTML(r?.source?.symbol||'')} · ${c.timeframe}<br>行情 ${formatTime(r?.asOf)} · 获取 ${formatTime(r?.fetchedAt)}<br>${r?.bars?.length?`${r.bars.length} 根 · ${formatTime(r.bars[0].time)} 至 ${formatTime(r.bars.at(-1).time)}<br>`:''}${escapeHTML(r?.error||r?.delay?.label||'等待响应')}${(r?.warnings||[]).map(w=>`<br>${escapeHTML(w)}`).join('')}</div>`;}).join('')}</div>`;
+    const entries=new Map();for(const index of visibleIndices()){const c=configs()[index];for(const assetId of [c.assetId,...c.comparisons]){const comparison=assetId!==c.assetId;const source=comparison?comparisonSource(assetId):(c.source||'auto');entries.set(`${assetId}:${c.timeframe}:${source}`,{assetId,timeframe:c.timeframe,source,comparison});}}
+    $('#bottom-content').innerHTML=`<div class="source-list">${[...entries.values()].map(c=>{const r=c.comparison?comparisonSnapshot(c.assetId,c.timeframe):getSnapshot(c.assetId,c.timeframe,c.source);return `<div class="source-item"><strong>${escapeHTML(assetById(c.assetId).name)} · ${escapeHTML(r?.source?.name||'未连接')}</strong>${escapeHTML(r?.source?.symbol||'')} · ${c.timeframe}<br>行情 ${formatTime(r?.asOf)} · 获取 ${formatTime(r?.fetchedAt)}<br>${r?.bars?.length?`${r.bars.length} 根 · ${formatTime(r.bars[0].time)} 至 ${formatTime(r.bars.at(-1).time)}<br>`:''}${escapeHTML(r?.error||r?.delay?.label||'等待响应')}${(r?.warnings||[]).map(w=>`<br>${escapeHTML(w)}`).join('')}</div>`;}).join('')}</div>`;
   }
 }
 function showBottom(tab){bottomTab=tab;ensurePanel('bottom');$('.bottom-panel').classList.remove('collapsed');$('#toggle-bottom').setAttribute('aria-label','收起观察面板');renderBottom();}
@@ -305,7 +323,11 @@ async function runResearch(prompt){
   if(request!==researchRequest)return;
   try{
     const assets=/当前图表/.test(prompt)?[context.activeAsset]:context.assets;
-    const data=await Promise.all(assets.map(async a=>{const c=configs().find(c=>c.assetId===a.id);try{return [a.id,await fetchBars(a.id,context.timeframe,{source:c?.source||'auto'})];}catch{return [a.id,getSnapshot(a.id,context.timeframe,c?.source||'auto')];}}));
+    const data=await Promise.all(assets.map(async a=>{
+      const c=configs().find(c=>c.assetId===a.id),source=c?(c.source||'auto'):comparisonSource(a.id);
+      try{return [a.id,await fetchBars(a.id,context.timeframe,{source})];}
+      catch{return [a.id,c?getSnapshot(a.id,context.timeframe,source):comparisonSnapshot(a.id,context.timeframe)];}
+    }));
     if(request!==researchRequest)return;
     currentResearch=generateResearch({assets,timeframe:context.timeframe,snapshots:Object.fromEntries(data)});
     const r=currentResearch;
@@ -469,11 +491,11 @@ function showResearchTab(tab){
 }
 async function getAIContext({signal}={}){
   signal?.throwIfAborted();
-  const requests=visibleIndices().flatMap(index=>{const c=configs()[index];return [{asset:c.assetId,timeframe:c.timeframe,source:c.source||'auto'},...c.comparisons.map(asset=>({asset,timeframe:c.timeframe,source:'auto'}))];});
+  const requests=visibleIndices().flatMap(index=>{const c=configs()[index];return [{asset:c.assetId,timeframe:c.timeframe,source:c.source||'auto'},...c.comparisons.map(asset=>({asset,timeframe:c.timeframe,source:comparisonSource(asset),comparison:true}))];});
   const distinct=[...new Map(requests.map(r=>[`${r.source}:${r.asset}:${r.timeframe}`,r])).values()];
   const pending=Promise.all(distinct.map(async r=>{
     const asset=assetById(r.asset);let data,error;
-    try{data=await fetchBars(r.asset,r.timeframe,{source:r.source,force:true,limit:160});}catch(e){error=e.message;data=getSnapshot(r.asset,r.timeframe,r.source);}
+    try{data=await fetchBars(r.asset,r.timeframe,{source:r.source,force:true,limit:160});}catch(e){error=e.message;data=r.comparison?comparisonSnapshot(r.asset,r.timeframe):getSnapshot(r.asset,r.timeframe,r.source);}
     if(!data?.bars?.length)return {asset:asset.name,symbol:asset.symbol,timeframe:r.timeframe,error:error||'没有行情'};
     return {asset:asset.name,symbol:asset.symbol,timeframe:r.timeframe,source:data.source,quote:data.quote,asOf:data.asOf,fetchedAt:data.fetchedAt,delay:data.delay,warnings:data.warnings,error:error||data.error||null,bars:data.bars.slice(-120)};
   }));
@@ -614,7 +636,14 @@ function maybeLoadHistory(index,instance,c){
 async function loadChartHistory(index,instance,c){
  if(!instance||instance.destroyed||instance.historyBusy)return;instance.historyBusy=true;const button=$(`[data-load-history="${index}"]`);if(button){button.disabled=true;button.textContent='加载历史中…';}
  try{const data=await loadOlderBars(c.assetId,c.timeframe,{source:c.source||'auto'});if(instance.destroyed)return;
- const overlays=await Promise.all(c.comparisons.map(async id=>{let snapshot=getSnapshot(id,c.timeframe);try{if(snapshot?.bars?.[0]?.time>data.bars[0].time)snapshot=await loadOlderBars(id,c.timeframe,{source:'auto'});}catch{}return {asset:assetById(id),bars:snapshot?.bars||[],sourceData:snapshot};}));
+ const overlays=await Promise.all(c.comparisons.map(async id=>{
+  const current=comparisonSeries(id,c.timeframe);
+  if(!current.bars.length||current.bars[0].time<=data.bars[0].time)return current;
+  try{
+    const snapshot=await loadOlderBars(id,c.timeframe,{source:comparisonSource(id)});
+    return {...current,bars:snapshot.bars,sourceData:snapshot};
+  }catch{return current;}
+ }));
  if(instance.destroyed)return;instance.update({bars:data.bars,sourceData:data,comparisons:overlays});instance.historyStopped=false;if(button)button.textContent=`已补载 ${data.historyAdded} 根 · 继续加载`;
  }catch(e){instance.historyStopped=true;if(button){button.textContent='历史未补载 · 点击重试';button.title=e.message;}toast(e.message);}finally{instance.historyBusy=false;if(button)button.disabled=false;}
 }
