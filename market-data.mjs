@@ -31,7 +31,7 @@ export async function getMarketCatalog(){
   for(const source of custom){for(const m of source.mappings){let asset=assets.find(a=>a.id===m.assetId);if(!asset&&m.asset){asset={...m.asset,sources:[]};assets.push(asset);}if(asset)asset.sources.push({id:source.id,name:source.name,symbol:m.symbol,instrument:m.asset?.name||m.symbol,proxy:false,timeframes:source.timeframes});}}
   return {...base,assets,customError,sources:[...base.sources,...custom.map(s=>({id:s.id,name:s.name,custom:true,searchable:Boolean(s.search?.enabled&&s.lastCheck?.search?.ok),timeframes:s.timeframes,note:'已验证标准接口；实际数据口径由配置者确认',url:s.baseURL+s.path}))]};
 }
-export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='auto',allowProxy=false,from,to}={}) {
+export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='auto',allowProxy=false,force=false,from,to}={}) {
   timeframe=normalizeTimeframe(timeframe);
   let selected=(ASSETS.find(a=>a.id===asset)||assetFromId(asset));limit=Number(limit);let custom=[];
   const customID=typeof source==='string'&&/^custom_[a-f0-9]{16}$/.test(source);
@@ -58,7 +58,7 @@ export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='au
   if(choices[0].proxy&&allowProxy!==true)throw new MarketError('PROXY_CONFIRMATION_REQUIRED',`${choices[0].proxyLabel}；仅在明确接受代理品种后使用`,409);
   const generation=cacheGeneration;
   const key=JSON.stringify([generation,asset,timeframe,limit,source,allowProxy,from,to]);const previous=cache.get(key);
-  if(previous&&Date.now()-previous.savedAt<(previous.value.source.id==='yahoo'?60000:previous.value.source.id==='eastmoney'?(to===undefined?30000:300000):1000))return structuredClone(previous.value);
+  if(!force&&previous&&Date.now()-previous.savedAt<(previous.value.source.id==='yahoo'?60000:previous.value.source.id==='eastmoney'?(to===undefined?30000:300000):1000))return structuredClone(previous.value);
   if(pending.has(key))return structuredClone(await pending.get(key));
   const work=bounded(async()=>{
     const attempts=[];
@@ -100,7 +100,7 @@ export async function handleMarketRequest(req,res,url){
     if(url.pathname==='/api/market/catalog')reply(res,200,await getMarketCatalog());
     else if(url.pathname==='/api/market/search')reply(res,200,await symbolSearch.search({query:url.searchParams.get('q')||'',source:url.searchParams.get('source')||'all',category:url.searchParams.get('category')||'all',limit:url.searchParams.get('limit')||50}));
     else if(url.pathname==='/api/embed/x-post')reply(res,200,await fetchXPost(url.searchParams.get('url')));
-    else reply(res,200,await fetchMarketBars({asset:url.searchParams.get('asset'),timeframe:url.searchParams.get('timeframe')||'1h',limit:url.searchParams.get('limit')||160,source:url.searchParams.get('source')||'auto',allowProxy:url.searchParams.get('allowProxy')==='true',from:url.searchParams.get('from')??undefined,to:url.searchParams.get('to')??undefined}));
+    else reply(res,200,await fetchMarketBars({asset:url.searchParams.get('asset'),timeframe:url.searchParams.get('timeframe')||'1h',limit:url.searchParams.get('limit')||160,source:url.searchParams.get('source')||'auto',allowProxy:url.searchParams.get('allowProxy')==='true',force:url.searchParams.get('force')==='1'||url.searchParams.get('force')==='true',from:url.searchParams.get('from')??undefined,to:url.searchParams.get('to')??undefined}));
   }catch(error){reply(res,error.status||502,{ok:false,error:{code:error.code||'SOURCE_ERROR',message:error.message||'真实行情获取失败'},asset:url.searchParams.get('asset'),timeframe:url.searchParams.get('timeframe'),attempts:error.attempts||[]});}
   return true;
 }

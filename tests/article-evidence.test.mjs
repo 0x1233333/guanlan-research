@@ -84,5 +84,5 @@ test('normal research permits native web tools and only the current read result 
  const event=(name,params={},index=4)=>JSON.stringify({event:'step_update',step_update:{conversation_id:cid,step_index:index,step_type:'tool',tool_name:name,state:'DONE',tool_info:{parameters:params}}});
  policy(event('search_web',{query:'Fed release'}));policy(event('read_url_content',{Url:'https://www.federalreserve.gov'}));policy(event('finish'));
  const cache=path.join(os.homedir(),'.gemini','antigravity-cli','brain',cid,'.system_generated','steps','4','content.md');policy(event('view_file',{AbsolutePath:cache},6));
- assert.throws(()=>policy(event('view_file',{AbsolutePath:path.join(os.homedir(),'.ssh','id_rsa')},6)),e=>e.code==='TOOLS_BLOCKED');assert.throws(()=>policy(event('view_file',{AbsolutePath:cache.replace('/4/','/5/')},6)),e=>e.code==='TOOLS_BLOCKED');
+ assert.throws(()=>policy(event('view_file',{AbsolutePath:path.join(os.homedir(),'.ssh','id_rsa')},6)),e=>e.code==='TOOLS_BLOCKED');assert.throws(()=>policy(event('view_file',{AbsolutePath:path.join(path.dirname(path.dirname(cache)),'5','content.md')},6)),e=>e.code==='TOOLS_BLOCKED');
 });

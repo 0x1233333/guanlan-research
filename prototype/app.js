@@ -9,6 +9,7 @@ import {rangeAnnotationUpdates,validNewsURL} from './news-annotations.js';
 import {rangeResearchContext} from './range-research.js';
 import { ASSETS, restoreMarketCache, MARKET_SOURCES, refreshMarketCatalog, applyMarketCatalog, invalidateMarketData, getBars, getSnapshot, fetchBars, removeSavedAsset, getSavedAssets, applySyncedSavedAssets, applyLiveQuote, formatPrice, formatTime } from './data.js';
 import { ChartSurface } from './vela-adapter.js';
+import { deriveLiveCandleFromQuote, projectDisplayBars } from './live-candle.js';
 import { TOOL_CATALOG as CORE_CATALOG } from './tool-catalog.js';
 import { WorkspaceLayout } from './layout.js';
 import { generateResearch } from './research.js';
@@ -515,7 +516,7 @@ function updateChartOHLCV(index,hoverTimeSec=null){
   const card=$(`[data-chart-index="${index}"]`);if(!card)return;
   const el=$(`[data-chart-ohlcv="${index}"]`,card);if(!el)return;
   const c=configs()[index];if(!c){card.classList.remove('has-ohlcv');el.innerHTML='';return;}
-  const a=assetById(c.assetId),bars=getSnapshot(c.assetId,c.timeframe,c.source||'auto')?.bars||[];
+  const a=assetById(c.assetId),snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto'),bars=projectDisplayBars(snap?.bars||[],snap,c.timeframe);
   if(!bars.length){card.classList.remove('has-ohlcv');el.innerHTML='';return;}
   const idx=Number.isFinite(hoverTimeSec)?findBarIndexAtTime(bars,hoverTimeSec):bars.length-1;
   const bar=bars[idx],prev=idx>0?bars[idx-1]:null;
@@ -604,7 +605,7 @@ async function loadChartData(index,instance,c,force=false){
     const results=await Promise.allSettled([fetchBars(c.assetId,c.timeframe,{source:c.source||'auto',force}),...c.comparisons.map(id=>fetchBars(id,c.timeframe,{force}))]);
     if(instance.destroyed||chartInstances[index]!==instance)return;
     const main=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
-    if(main?.bars?.length){const curA=assetById(c.assetId),lastBar=main.bars.at(-1);if(curA&&Number.isFinite(curA.price)&&Number.isFinite(curA.quoteTime)&&curA.quoteTime>=lastBar.time&&curA.price!==lastBar.close){applyLiveQuote(c.assetId,{price:curA.price,change:curA.quoteChange,changePercent:curA.change,time:curA.quoteTime},curA.quoteSource||'');}instance.update({bars:main.bars,sourceData:main,comparisons:c.comparisons.map(id=>({asset:assetById(id),bars:getBars(id,c.timeframe),sourceData:getSnapshot(id,c.timeframe)}))});}
+    if(main?.bars?.length){const curA=assetById(c.assetId),lastBar=main.bars.at(-1);if(curA&&Number.isFinite(curA.price)&&Number.isFinite(curA.quoteTime)&&curA.quoteTime>=lastBar.time&&curA.price!==lastBar.close){applyLiveQuote(c.assetId,{provider:curA.quoteProvider||main.source?.id,price:curA.price,change:curA.quoteChange,changePercent:curA.change,time:curA.quoteTime},curA.quoteSource||'');}instance.update({bars:main.bars,sourceData:main,comparisons:c.comparisons.map(id=>({asset:assetById(id),bars:getBars(id,c.timeframe),sourceData:getSnapshot(id,c.timeframe)}))});}
     updateCardFeed(index,c);updateRangeControls();if($('#watchlist-rows .watch-row'))updateWatchlistQuotesInPlace();else{renderRibbon();renderWatchlist();}if(bottomTab==='sources')renderBottom();
     const failures=results.filter(r=>r.status==='rejected');$('.watchlist-foot>span:nth-child(2)').textContent=failures.length?'部分来源请求失败 · 查看数据来源':'真实报价 · 延迟依来源';
   }finally{instance.loadingData=false;chartBusyCount=Math.max(0,chartBusyCount-1);}
@@ -668,6 +669,16 @@ function tvStreamSymbol(a){
   return `${exMap[exRaw]||exRaw}:${sym}`;
 }
 function closeLiveStream(){liveStreamConnected=false;liveStreamKey='';if(liveStream){try{liveStream.close();}catch{}liveStream=null;}}
+const rolloverTimers=new Map();
+function syncPaneLiveCandle(index,inst,c,snap){
+  const live=deriveLiveCandleFromQuote(snap.bars.at(-1),snap.quote,c.timeframe,snap.source?.timezone);
+  updateCardFeed(index,c);
+  inst.applyLiveBar?.(live.bar||snap.bars.at(-1));
+  if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);
+  if(live.isNewBucket&&!rolloverTimers.has(index)){
+    rolloverTimers.set(index,setTimeout(()=>{rolloverTimers.delete(index);if(!inst.destroyed&&chartInstances[index]===inst)void loadChartData(index,inst,{...c,comparisons:[...(c.comparisons||[])]},true);},1200));
+  }
+}
 function flushLiveTicks(){
   tickFlushTimer=null;
   if(!pendingTickIds.size)return;
@@ -678,7 +689,7 @@ function flushLiveTicks(){
     const c=configs()[index],inst=chartInstances[index];
     if(!c||!inst||inst.loadingData||!ids.has(c.assetId))continue;
     const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
-    if(snap?.bars?.length){updateCardFeed(index,c);inst.applyLiveBar?.(snap.bars.at(-1));if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);}
+    if(snap?.bars?.length)syncPaneLiveCandle(index,inst,c,snap);
   }
 }
 function syncLiveStream(force=false){
@@ -740,7 +751,7 @@ async function pollLiveCryptoQuotes(){
         const c=configs()[index],inst=chartInstances[index];
         if(!c||!inst||inst.loadingData||!changedIds.has(c.assetId))continue;
         const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
-        if(snap?.bars?.length){updateCardFeed(index,c);inst.applyLiveBar?.(snap.bars.at(-1));if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);}
+        if(snap?.bars?.length)syncPaneLiveCandle(index,inst,c,snap);
       }
     }
   }catch{}finally{liveQuoteBusy=false;}

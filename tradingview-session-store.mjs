@@ -34,6 +34,7 @@ export function createTradingViewSessionStore({directory=process.env.GUANLAN_TV_
     await chmod(directory,0o700);
   }
   async function readPrivate(file,limit=maxBytes){
+    const linkInfo=await lstat(file);if(linkInfo.isSymbolicLink())throw storageError();
     const handle=await open(file,constants.O_RDONLY|(constants.O_NOFOLLOW||0));
     try{const info=await handle.stat();if(!info.isFile()||info.size>limit)throw storageError();await handle.chmod(0o600);return await handle.readFile();}finally{await handle.close();}
   }
