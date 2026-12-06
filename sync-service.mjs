@@ -6,7 +6,7 @@ import {validEntity,SYNC_VERSION,stableJSON} from './prototype/sync-protocol.js'
 
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const exact=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
-export async function createSyncService({directory=path.resolve('data/personal-sync'),allowLocalPairing=false,authorizeSession=()=>false}={}){
+export async function createSyncService({directory=path.resolve('data/personal-sync'),allowLocalPairing=false,pairingFile=process.env.GUANLAN_PAIRING_FILE,authorizeSession=()=>false}={}){
   await mkdir(directory,{recursive:true,mode:0o700});await chmod(directory,0o700);
   const authPath=path.join(directory,'access.json');let auth;
   try{auth=JSON.parse(await readFile(authPath,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('同步服务配置无法读取');auth={serverId:randomUUID(),token:randomBytes(32).toString('base64url')};await writeFile(authPath,JSON.stringify(auth),{flag:'wx',mode:0o600});}
@@ -49,7 +49,7 @@ export async function createSyncService({directory=path.resolve('data/personal-s
       }
       const rows=db.prepare('SELECT * FROM entities WHERE rev>? ORDER BY rev LIMIT 501').all(input.cursor),hasMore=rows.length>500;
       const changes=rows.slice(0,500).map(unpack),cursor=hasMore?changes.at(-1).rev:Number(db.prepare('SELECT seq FROM clock WHERE id=1').get().seq);
-      return {ok:true,version:SYNC_VERSION,serverId:auth.serverId,acknowledgements,changes,cursor,hasMore,conflicts:unresolved()};
+      return {ok:true,version:SYNC_VERSION,supportedKinds:['drawing','note','watchlist'],serverId:auth.serverId,acknowledgements,changes,cursor,hasMore,conflicts:unresolved()};
     });
   }
   function resolve(input){
@@ -61,6 +61,7 @@ export async function createSyncService({directory=path.resolve('data/personal-s
       let record=null;
       if(input.choice==='local')record=write(local,input.deviceId);
       if(input.choice==='both'){
+        if(local.kind==='watchlist')throw fail('自选列表冲突请选择本机或服务器版本');
         if(local.deleted)throw fail('删除操作不能另存副本，请选择保留服务器内容或确认删除');
         const suffix=randomUUID(),value=structuredClone(local.value);value.id=suffix;
         if(local.kind==='note')value.title=`${value.title||'笔记'}（冲突副本）`;
@@ -74,7 +75,7 @@ export async function createSyncService({directory=path.resolve('data/personal-s
     const origin=req.headers.origin;
     const headers={'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Origin'};
     // Pairing uses an explicit bearer token; browsers never send cookies here.
-    if(origin&&/^https?:\/\//.test(origin))Object.assign(headers,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, POST, OPTIONS'});
+    if(origin&&(/^https?:\/\//.test(origin)||origin==='guanlan://app'))Object.assign(headers,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, POST, OPTIONS'});
     const send=(status,value)=>{res.writeHead(status,headers);res.end(JSON.stringify(value));};
     try{
       if(req.method==='OPTIONS'){send(204,{});return true;}
@@ -82,16 +83,19 @@ export async function createSyncService({directory=path.resolve('data/personal-s
         const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)&&/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host||'');
         if(!allowLocalPairing||!local||req.method!=='POST'||req.headers['sec-fetch-site']==='cross-site'||origin&&origin!==`http://${req.headers.host}`)throw fail('配对信息只能在本机工作台读取',403);
         if(!/^application\/json/.test(req.headers['content-type']||''))throw fail('需要 JSON 请求',415);
-        send(200,{ok:true,serverId:auth.serverId,token:auth.token});return true;
+        if(pairingFile){
+          let target;try{target=JSON.parse(await readFile(path.resolve(pairingFile),'utf8'));const u=new URL(target.url);if(u.username||u.password||u.search||u.hash||!['','/'].includes(u.pathname)||!(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))||typeof target.token!=='string'||target.token.length<20)throw Error();target.url=u.origin;}catch{throw fail('预配置的同步服务器配对文件无效',500);}
+          send(200,{ok:true,url:target.url,token:target.token});
+        }else send(200,{ok:true,serverId:auth.serverId,token:auth.token});return true;
       }
       if(!exact(req.headers.authorization,`Bearer ${auth.token}`)&&!authorizeSession(req))throw fail('同步密钥无效或尚未配置',401);
-      if(req.method==='GET'&&url.pathname==='/api/sync/status'){send(200,{ok:true,version:1,serverId:auth.serverId,devices:db.prepare('SELECT id,name,lastSeen FROM devices').all(),conflicts:unresolved().length});return true;}
+      if(req.method==='GET'&&url.pathname==='/api/sync/status'){send(200,{ok:true,version:1,supportedKinds:['drawing','note','watchlist'],serverId:auth.serverId,devices:db.prepare('SELECT id,name,lastSeen FROM devices').all(),conflicts:unresolved().length});return true;}
       if(req.method!=='POST'||!/^application\/json/.test(req.headers['content-type']||''))throw fail('需要 JSON POST 请求',405);
       let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>12_000_000)throw fail('同步批次超过 12 MB',413);}
       const input=JSON.parse(body);
       if(url.pathname==='/api/sync/exchange')send(200,exchange(input));else if(url.pathname==='/api/sync/resolve')send(200,resolve(input));else throw fail('同步接口不存在',404);
     }catch(e){send(e.status||400,{ok:false,error:{message:e.status?e.message:'同步请求或记录格式无效'}});}return true;
   }
-  return {handle,exchange,resolve,info:()=>({serverId:auth.serverId}),close(){db.close();}};
+  return {handle,exchange,resolve,authorizeBearer:req=>exact(req.headers.authorization,`Bearer ${auth.token}`),info:()=>({serverId:auth.serverId}),close(){db.close();}};
 }
 

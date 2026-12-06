@@ -297,13 +297,14 @@ export class WorkspaceLayout {
     const width = this.shell.clientWidth || this.window.innerWidth;
     const height = this.window.innerHeight;
     const mobile = width <= 800;
+    const compactNavigation = width > 800 && width <= 1150;
     this.shell.classList.toggle('wl-mobile', mobile);
     for (const [id, panel] of Object.entries(this.panels)) this.hide(panel, !panels[id]);
     const sidebarVisible = panels.watchlist || panels.ai;
     this.hide(this.sidebar, !sidebarVisible);
     const navMin = mobile ? 48 : 56;
     const navMax = mobile ? Math.min(96, width * 0.2) : Math.max(navMin, Math.min(320, width - (sidebarVisible ? 570 : 360)));
-    const navWidth = panels.navigation ? layoutClamp(sizes.navigation, navMin, navMax) : 0;
+    const navWidth = panels.navigation ? (compactNavigation ? 62 : layoutClamp(sizes.navigation, navMin, navMax)) : 0;
     this.metrics.navigation = { value: navWidth, min: navMin, max: navMax, span: width, sign: 1 };
     this.style(this.shell, '--wl-nav-width', `${navWidth}px`);
     this.shell.classList.toggle('wl-nav-expanded', navWidth >= 150 && !mobile);

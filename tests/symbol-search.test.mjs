@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSymbolSearchService,parseTradingViewSearch,parseYahooSearch} from '../market-data/search.mjs';
+import {createSymbolSearchService as createSearchService,parseTradingViewSearch,parseYahooSearch} from '../market-data/search.mjs';
 import {assetFromId} from '../prototype/market-symbols.js';
 import {symbolMatchScore} from '../prototype/symbol-matching.js';
 import {createSearchController} from '../prototype/symbol-search.js';
 import {rememberSearchAsset,ASSETS} from '../prototype/data.js';
+const createSymbolSearchService=options=>createSearchService({custom:{enabled:async()=>[]},...options});
 const pause=()=>new Promise(resolve=>setTimeout(resolve,8));
 test('TradingView search preserves exchange identity and only exposes returned futures contracts',()=>{
   const r=parseTradingViewSearch({symbols_remaining:4,symbols:[{symbol:'<em>AAPL</em>',prefix:'NASDAQ',exchange:'Nasdaq',description:'<em>Apple</em> Inc.',type:'stock',currency_code:'USD'}, {symbol:'ES',exchange:'CME_MINI',description:'S&P 500',type:'futures',contracts:[{symbol:'ES1!'},{symbol:'ESZ2026',description:'Dec 2026'}]},{symbol:'https://bad',exchange:'NASDAQ'}]});

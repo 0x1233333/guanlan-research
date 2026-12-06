@@ -1,3 +1,8 @@
+import {normalizeTimeframe,sourceTimeframes,unsupportedTimeframeMessage} from './prototype/timeframes.js';
+import {handleLogoRequest,fetchBatchQuotes} from './market-data/live-extras.mjs';
+import {createLiveQuoteHub} from './market-data/live-stream.mjs';
+export const liveQuoteHub=createLiveQuoteHub();
+import {reportSourceHealth,sourcePenalty} from './market-data/health.mjs';
 import {assetFromId} from './prototype/market-symbols.js';
 import { ASSETS, SOURCES, TIMEFRAMES, catalog } from './market-data/catalog.mjs';
 import { MarketError, validateBars, quoteFromBars, nowSeconds } from './market-data/common.mjs';
@@ -8,7 +13,7 @@ import { fetchEastmoney } from './market-data/eastmoney.mjs';
 import { fetchXPost } from './market-data/x-embed.mjs';
 import { customSources } from './market-data/custom-sources.mjs';
 import { symbolSearch } from './market-data/search.mjs';
-export { handleDataSourceRequest, customSources } from './market-data/custom-sources.mjs';
+export { customSources, handleDataSourceRequest } from './market-data/custom-sources.mjs';
 export { setTradingViewSessionProvider } from './market-data/tradingview.mjs';
 export { catalog } from './market-data/catalog.mjs';
 const cache=new Map(),pending=new Map();
@@ -16,7 +21,7 @@ let cacheGeneration=0;
 const names={tradingview:'TradingView',binance:'Binance',yahoo:'Yahoo Finance',eastmoney:'Eastmoney 东方财富'};
 const providers={tradingview:fetchTradingView,binance:fetchBinance,yahoo:fetchYahoo,eastmoney:fetchEastmoney};
 let active=0;const queue=[];
-async function bounded(fn){if(active>=4)await new Promise(resolve=>queue.push(resolve));active++;try{return await fn();}finally{active--;queue.shift()?.();}}
+async function bounded(fn,priority=false){if(active>=10){if(queue.length>=80)throw new MarketError('MARKET_BUSY','行情请求较多，请稍后重试',429);await new Promise(resolve=>{const entry={resolve,priority};const at=priority?queue.findIndex(e=>!e.priority):-1;if(at<0)queue.push(entry);else queue.splice(at,0,entry);});}active++;try{return await fn();}finally{active--;queue.shift()?.resolve();}}
 export function clearMarketCache(){cacheGeneration++;cache.clear();pending.clear();}
 customSources.onChange(clearMarketCache);
 export async function getMarketCatalog(){
@@ -24,29 +29,36 @@ export async function getMarketCatalog(){
   const attributes={spx:['美股指数','S&P DJI','#7b9cff'],gold:['贵金属','现货','#d8b570'],btc:['加密资产','Binance','#ecac67'],hsi:['港股指数','HSI','#65c8b2'],sh:['A 股指数','中证指数','#d593ad'],oil:['能源','NYMEX','#85b8cd'],dxy:['外汇指数','ICE','#aea1e7'],eth:['加密资产','Binance','#94a9dd']};
   const assets=base.assets.map(a=>({...a,market:attributes[a.id]?.[0]||'自定义',exchange:attributes[a.id]?.[1]||'',decimals:2,color:attributes[a.id]?.[2]||'#6fa8ff',sources:[...a.sources]}));
   for(const source of custom){for(const m of source.mappings){let asset=assets.find(a=>a.id===m.assetId);if(!asset&&m.asset){asset={...m.asset,sources:[]};assets.push(asset);}if(asset)asset.sources.push({id:source.id,name:source.name,symbol:m.symbol,instrument:m.asset?.name||m.symbol,proxy:false,timeframes:source.timeframes});}}
-  return {...base,assets,customError,sources:[...base.sources,...custom.map(s=>({id:s.id,name:s.name,custom:true,note:'已验证标准接口；实际数据口径由配置者确认',url:s.baseURL+s.path}))]};
+  return {...base,assets,customError,sources:[...base.sources,...custom.map(s=>({id:s.id,name:s.name,custom:true,searchable:Boolean(s.search?.enabled&&s.lastCheck?.search?.ok),timeframes:s.timeframes,note:'已验证标准接口；实际数据口径由配置者确认',url:s.baseURL+s.path}))]};
 }
 export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='auto',allowProxy=false,from,to}={}) {
+  timeframe=normalizeTimeframe(timeframe);
   let selected=(ASSETS.find(a=>a.id===asset)||assetFromId(asset));limit=Number(limit);let custom=[];
   const customID=typeof source==='string'&&/^custom_[a-f0-9]{16}$/.test(source);
-  if(customID||!selected||source==='auto'){
+  if(customID||!selected||selected.sources?.some(s=>s.custom)||source==='auto'){
     try{custom=await customSources.enabled();}catch(error){if(customID||!selected)throw error;}
     if(!selected){const item=custom.flatMap(s=>s.mappings).find(m=>m.assetId===asset&&m.asset);if(item)selected={...item.asset,sources:[]};}
   }
   for(const v of [from,to])if(v!==undefined&&(!Number.isFinite(Number(v))||Number(v)<0))throw new MarketError('INVALID_RANGE','时间范围必须是有效 Unix 秒',400);
   from=from===undefined?undefined:Number(from);to=to===undefined?undefined:Number(to);if(from!==undefined&&to!==undefined&&from>=to)throw new MarketError('INVALID_RANGE','起点必须早于终点',400);
   if(!selected)throw new MarketError('INVALID_ASSET','不支持的行情品种',400);
-  if(!TIMEFRAMES.includes(timeframe))throw new MarketError('INVALID_TIMEFRAME','不支持该周期，仅支持 1m/5m/15m/30m/1h/4h/1d/1w',400);
+  if(!TIMEFRAMES.includes(timeframe))throw new MarketError('INVALID_TIMEFRAME','不支持该周期',400);
   if(!SOURCES.includes(source)&&!customID)throw new MarketError('INVALID_SOURCE','不支持的数据源',400);
   if(!Number.isInteger(limit)||limit<2||limit>1000)throw new MarketError('INVALID_LIMIT','K 线数量必须为 2–1000 的整数',400);
   const customMappings=custom.flatMap(s=>s.mappings.filter(m=>m.assetId===asset).map(m=>({id:s.id,name:s.name,symbol:m.symbol,instrument:m.asset?.name||m.symbol,proxy:false,custom:true,timeframes:s.timeframes})));
-  const mappings=[...selected.sources,...customMappings];
-  const choices=source==='auto'?mappings.filter(s=>!s.proxy&&(!s.timeframes||s.timeframes.includes(timeframe))):mappings.filter(s=>s.id===source);
+  const dynamicSource=selected.sources.find(s=>s.custom),dynamicConfig=dynamicSource&&custom.find(s=>s.id===dynamicSource.id&&s.search?.enabled&&s.lastCheck?.search?.ok);
+  if(dynamicSource&&!dynamicConfig)throw new MarketError('CUSTOM_SEARCH_DISABLED','该品种的数据源搜索已停用、删除或尚未验证',400);
+  const direct=dynamicSource?[{...dynamicSource,name:dynamicConfig.name,timeframes:dynamicConfig.timeframes}]:selected.sources;
+  const mappings=[...direct,...customMappings];
+  const candidates=mappings.filter(s=>source==='auto'?!s.proxy:s.id===source);
+  if(candidates.length&&!candidates.some(s=>sourceTimeframes(s).includes(timeframe)))throw new MarketError('SOURCE_TIMEFRAME',unsupportedTimeframeMessage(names[source]||candidates[0].name||source,timeframe),400);
+  const choices=candidates.filter(s=>sourceTimeframes(s).includes(timeframe));
+  if(source==='auto')choices.sort((a,b)=>sourcePenalty(a.id)-sourcePenalty(b.id));
   if(!choices.length)throw new MarketError('SOURCE_UNSUPPORTED','该数据源没有此精确标的，请选择其他来源',400);
   if(choices[0].proxy&&allowProxy!==true)throw new MarketError('PROXY_CONFIRMATION_REQUIRED',`${choices[0].proxyLabel}；仅在明确接受代理品种后使用`,409);
   const generation=cacheGeneration;
   const key=JSON.stringify([generation,asset,timeframe,limit,source,allowProxy,from,to]);const previous=cache.get(key);
-  if(previous&&Date.now()-previous.savedAt<20000)return structuredClone(previous.value);
+  if(previous&&Date.now()-previous.savedAt<(previous.value.source.id==='yahoo'?60000:previous.value.source.id==='eastmoney'?(to===undefined?30000:300000):1000))return structuredClone(previous.value);
   if(pending.has(key))return structuredClone(await pending.get(key));
   const work=bounded(async()=>{
     const attempts=[];
@@ -69,18 +81,22 @@ export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='au
         // Account changes invalidate even requests that were already in flight.
         // Their original callers still receive the source actually used, but a
         // late response cannot become the new account's cached response.
+        reportSourceHealth(mapping.id);
         if(generation===cacheGeneration){cache.set(key,{savedAt:Date.now(),value});if(cache.size>256)cache.delete(cache.keys().next().value);}return value;
-      }catch(error){attempts.push({source:mapping.id,symbol:mapping.symbol,code:error.code||'SOURCE_ERROR',message:error.message});}
+      }catch(error){reportSourceHealth(mapping.id,error);attempts.push({source:mapping.id,symbol:mapping.symbol,code:error.code||'SOURCE_ERROR',message:error.message});}
     }
     const error=new MarketError('ALL_SOURCES_FAILED',`所选真实行情源未返回可用数据${attempts.at(-1)?.message?'：'+attempts.at(-1).message:''}`);error.attempts=attempts;throw error;
-  });
+  },limit>=100);
   pending.set(key,work);try{return structuredClone(await work);}finally{pending.delete(key);}
 }
 function reply(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));}
 export async function handleMarketRequest(req,res,url){
-  if(!['/api/market/catalog','/api/market/search','/api/market/bars','/api/embed/x-post'].includes(url.pathname))return false;
+  if(!['/api/market/catalog','/api/market/search','/api/market/bars','/api/embed/x-post','/api/market/logo','/api/market/quotes','/api/market/stream'].includes(url.pathname))return false;
   if(req.method!=='GET'){reply(res,405,{ok:false,error:{code:'METHOD_NOT_ALLOWED',message:'仅支持 GET'}});return true;}
   try{
+    if(url.pathname==='/api/market/stream'){liveQuoteHub.handleStream(req,res,url);return true;}
+    if(url.pathname==='/api/market/logo'){await handleLogoRequest(res,url.searchParams.get('symbol'));return true;}
+    if(url.pathname==='/api/market/quotes'){reply(res,200,await fetchBatchQuotes(url.searchParams.get('binance')));return true;}
     if(url.pathname==='/api/market/catalog')reply(res,200,await getMarketCatalog());
     else if(url.pathname==='/api/market/search')reply(res,200,await symbolSearch.search({query:url.searchParams.get('q')||'',source:url.searchParams.get('source')||'all',category:url.searchParams.get('category')||'all',limit:url.searchParams.get('limit')||50}));
     else if(url.pathname==='/api/embed/x-post')reply(res,200,await fetchXPost(url.searchParams.get('url')));

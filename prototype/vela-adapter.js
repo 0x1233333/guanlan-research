@@ -1,10 +1,23 @@
+import {TV_INTERVALS,TIMEFRAME_SECONDS,normalizeTimeframe} from './timeframes.js';
 /**
- * Prototype bridge to the unmodified Apache-2.0 Vela Core workspace.
+ * Bridge to Apache-2.0 Vela Core; reproducible visual/gesture patches live in
+ * build/vela-patches.mjs, and additional drawing tools use the plugin API.
  * Load vendor/vela.global.min.js before this module. All interaction, advanced
  * drawings, settings, object tree and keyboard handling belong to Vela itself.
  * Supplied market candles use seconds; Vela's public API uses epoch milliseconds.
  */
 import { getChartTheme } from './theme.js';
+import { TOOL_CATALOG } from './tool-catalog.js';
+const TOOL_META_BY_TYPE = new Map(TOOL_CATALOG.map(t => [t.type, t]));
+const FAV_TOOLS_KEY = 'guanlan_fav_drawing_tools_v1';
+const FAV_INDS_KEY = 'guanlan_fav_indicators_v1';
+const FAV_BAR_POS_KEY = 'guanlan_fav_toolbar_pos_v1';
+const readSavedList = (key) => { try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return Array.isArray(v) ? v.map(x => String(x)).filter(Boolean) : null; } catch { return null; } };
+const writeSavedList = (key, list) => { try { localStorage.setItem(key, JSON.stringify([...new Set(list)])); } catch {} };
+const readFavBarPos = () => { try { const v = JSON.parse(localStorage.getItem(FAV_BAR_POS_KEY) || 'null'); return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: Number(v.x), y: Number(v.y) } : null; } catch { return null; } };
+const writeFavBarPos = (pos) => { try { if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) localStorage.setItem(FAV_BAR_POS_KEY, JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) })); } catch {} };
+const mergeOrdered = (saved, live) => { const liveList = [...new Set((live || []).map(x => String(x)).filter(Boolean))]; if (!Array.isArray(saved) || !saved.length) return liveList; const liveSet = new Set(liveList); const out = []; for (const x of saved) { const k = String(x); if (liveSet.has(k) && !out.includes(k)) out.push(k); } for (const x of liveList) { if (!out.includes(x)) out.push(x); } return out; };
+const closeFavPopover = () => { if (typeof document !== 'undefined') document.querySelectorAll('.vela-fav-popover,.vela-tv-fav-ghost,.vela-tv-fav-tip').forEach(el => el.remove()); };
 const VELA_ALIASES = {
   cursor: null, trend: 'trendline', extended: 'extendedline', horizontal: 'hline',
   horizontalRay: 'hray', vertical: 'vline', cross: 'crossline', info: 'infoline',
@@ -13,13 +26,8 @@ const VELA_ALIASES = {
 };
 const velaClone = (value) => value == null ? value : JSON.parse(JSON.stringify(value));
 const velaFinite = (value) => value !== null && value !== '' && Number.isFinite(Number(value));
-const velaTimeframe = (value = '1H') => {
-  const text = String(value);
-  const hours = text.match(/^(\d+)H$/i);
-  const minutes = text.match(/^(\d+)m$/);
-  return hours ? String(Number(hours[1]) * 60) : minutes ? minutes[1] : text;
-};
-const intervalMillis=value=>{const m=/^(\d+)([mhdw])$/i.exec(String(value));return m?Number(m[1])*({m:60000,h:3600000,d:86400000,w:604800000}[m[2].toLowerCase()]):3600000;};
+const velaTimeframe=(value='1h')=>TV_INTERVALS[normalizeTimeframe(value)]||String(value);
+const intervalMillis=value=>(TIMEFRAME_SECONDS[normalizeTimeframe(value)]||3600)*1000;
 const velaBars = (bars = []) => [...new Map(bars.filter((bar) => bar && ['time', 'open', 'high', 'low', 'close'].every((key) => velaFinite(bar[key]))).map((bar) => [Number(bar.time), { ...bar, time: Number(bar.time) * 1000 }])).values()].sort((a, b) => a.time - b.time);
 const HOST_COMPARE = 'host-calendar-compare';
 
@@ -112,6 +120,10 @@ export class ChartSurface {
     this.maHandle = null;
     this.hiddenBefore = new Map();
     this.lockedBefore = new Map();
+    this.hideDrawings = false;
+    this.suppressFavSync = false;
+    this._indCatalog = null;
+    this._favBarEl = null;
     this.sources = new Map();
     this.comparisonSupported=registerCalendarComparison(globalThis.Vela);
     this.comparisonHasFramed=false;
@@ -163,6 +175,7 @@ export class ChartSurface {
       timeframes: [velaTimeframe(this.options.timeframe)],
     });
     const chart = this.chart;
+    chart.renderer.set?.("zoomAnchor", "cursor");
     this.analysisTools=globalThis.VelaAnalysis?.installAnalysisData?.(chart,{element:container,source:()=>this.analysisSource(),loadBars:async request=>{
       const response=await this.options.loadBars?.(this.options.asset.id,request.preferredTimeframe,{from:request.from,to:request.to,limit:request.maxBars});
       if(!response)throw new Error('数据源暂不可用');
@@ -172,6 +185,8 @@ export class ChartSurface {
     for (const event of ['drawing:created', 'drawing:edited', 'drawing:removed', 'drawing:history', 'drawing:groups']) {
       this.unsubs.push(chart.on(event, () => { if (!this.suppress && !this.destroyed) { this.options.onDrawing?.(); this.scheduleStateChange(); } }));
     }
+    this.unsubs.push(chart.on('drawing:created', () => { if (!this.suppress && !this.destroyed && this.hideDrawings) { this.hideDrawings = false; this.syncHideDrawingsButton(); } }));
+    this.unsubs.push(chart.on('drawing:favorites', ({ favorites }) => { if (this.destroyed || this.suppressFavSync) return; const ordered = mergeOrdered(readSavedList(FAV_TOOLS_KEY), favorites || []); writeSavedList(FAV_TOOLS_KEY, ordered); this.renderTopbarFavorites(); this.options.onFavoritesChange?.(ordered); }));
     this.unsubs.push(chart.on('drawing:selected', ({ id, ids }) => {
       this.selectedId = id; this.selectedIds = ids;
       if (!this.suppress) this.notifySelection();
@@ -179,6 +194,7 @@ export class ChartSurface {
     this.unsubs.push(chart.on('drawing:tool', ({ type }) => {
       this.options.tool = type || 'cursor';
       if (!this.suppress) this.options.onToolChange?.(type || 'cursor');
+      this.renderTopbarFavorites();
     }));
     this.unsubs.push(chart.on('drawing:snap', ({ mode }) => { this.options.magnetMode = mode; if (!this.suppress) this.options.onMagnetChange?.(mode); }));
     this.unsubs.push(chart.on('drawing:stay', ({ on }) => { this.options.keepDrawing = on; if (!this.suppress) this.options.onKeepDrawingChange?.(on); }));
@@ -188,7 +204,7 @@ export class ChartSurface {
       this.options.onCrosshair?.(x, { time: time === null ? null : time / 1000 });
     }));
     this.unsubs.push(chart.on('viewport:changed', (range) => { this.comparisonRangeError=null;this.syncComparisonScale();this.options.onViewportChange?.(range);this.notifyComparison(); this.scheduleStateChange(); }));
-    this.unsubs.push(this.workspace.on('state:changed', () => this.scheduleStateChange()));
+    this.unsubs.push(this.workspace.on('state:changed', () => { this.renderTopbarFavorites(); this.scheduleStateChange(); }));
     this.applyDrawingOptions(this.options);
     // A card is shorter than the full terminal. Position native menus against
     // the browser viewport so a four-chart grid cannot crop their tool lists.
@@ -217,6 +233,18 @@ export class ChartSurface {
         this.suppress = false;
       }
       this.contentTools=globalThis.VelaContent?.installContentTools?.(chart,container.querySelector?.('.vela-cell')||container,{onChange:()=>{this.options.onDrawing?.();this.scheduleStateChange();}});
+      const savedTools = readSavedList(FAV_TOOLS_KEY);
+      if (savedTools !== null && typeof chart.drawings?.setFavorites === 'function') {
+        this.suppressFavSync = true;
+        try { chart.drawings.setFavorites(savedTools); } finally { this.suppressFavSync = false; }
+        const liveFavs = chart.drawings.favorites?.();
+        if (Array.isArray(liveFavs)) writeSavedList(FAV_TOOLS_KEY, mergeOrdered(savedTools, liveFavs));
+      } else if (typeof chart.drawings?.favorites === 'function') {
+        const curFavs = chart.drawings.favorites();
+        if (curFavs?.length) writeSavedList(FAV_TOOLS_KEY, curFavs);
+      }
+      this.mountMergedToolbarActions();
+      this.mountTopbarFavorites();
       this.options.onReady?.(this);
     });
   }
@@ -264,24 +292,55 @@ export class ChartSurface {
     if(comparisonsChanged)this.comparisonHasFramed=false;
     const marketChanged = options.bars !== undefined && options.bars !== previous.bars || options.asset && this.symbol(options.asset) !== this.symbol(previous.asset) || options.timeframe !== undefined && options.timeframe !== previous.timeframe;
     const studiesChanged = marketChanged || options.comparisons !== undefined || options.showMA !== undefined || options.mode !== undefined;
+    const oldBars = this.bars, oldFirst = oldBars[0]?.time, oldLast = oldBars.at(-1)?.time;
     this.options = { ...previous, ...options };
     if (marketChanged || options.comparisons !== undefined) this.refreshSources();
     this.applyDrawingOptions(options);
     if (options.nativeToolbar !== undefined) this.setToolbarVisible(options.nativeToolbar);
     if (options.mode !== undefined) this.chart.renderer.set('priceStyle', 'candles');
     if (marketChanged) {
-      const identityChanged=options.asset&&this.symbol(options.asset)!==this.symbol(previous.asset)||options.timeframe!==undefined&&options.timeframe!==previous.timeframe;
-      const range=this.chart.getVisibleRange(),hadData=previous.bars?.length>0;
+      const sourceChanged=options.sourceData?.source?.id!==undefined&&previous.sourceData?.source?.id!==undefined&&(options.sourceData.source.id!==previous.sourceData.source.id||options.sourceData.source.symbol!==previous.sourceData.source.symbol);
+      const identityChanged=sourceChanged||options.asset&&this.symbol(options.asset)!==this.symbol(previous.asset)||options.timeframe!==undefined&&options.timeframe!==previous.timeframe;
+      const hadData=oldBars.length>0, newFirst=this.bars[0]?.time;
+      const previousByTime=new Map(oldBars.map(bar=>[bar.time,bar]));
+      const unchangedHistory=this.bars.filter(bar=>bar.time<oldLast).every(bar=>{const old=previousByTime.get(bar.time);return old&&['open','high','low','close','volume'].every(key=>old[key]===bar[key]);});
+      const canPush=typeof this.chart.orchestrator?.applyBar==='function'||typeof this.chart.applyBar==='function'||typeof this.chart.orchestrator?.renderer?.updateBar==='function';
+      if (!identityChanged && !this.pendingRefreshViewport && unchangedHistory && canPush && hadData && this.initialReady && this.bars.length && Number.isFinite(oldLast) && Number.isFinite(newFirst) && newFirst >= oldFirst && this.bars.at(-1).time>=oldLast) {
+        const tail = this.bars.filter(b => b.time >= oldLast);
+        for (const bar of tail) this.pushLiveBar(bar);
+        if (options.comparisons !== undefined || comparisonsChanged || (options.showMA !== undefined && options.showMA !== previous.showMA)) { this.applyStudies(); this.syncComparisonScale(); }
+        if (this.options.comparisons?.length) this.notifyComparison();
+        return;
+      }
+      const viewport=this.pendingRefreshViewport||this.captureViewport(),visibleRange=this.chart.getVisibleRange();if(viewport&&!this.pendingRefreshViewport)viewport.lastTime=oldLast;this.pendingRefreshViewport=viewport;const ledger=this.getNativeState().workspace?.charts?.[0]?.indicators;
       if(identityChanged)this.cancelDrawing();
       const token=++this.loadToken;
-      this.readyPromise=this.chart.setMarket({symbol:this.symbol(),timeframe:velaTimeframe(this.options.timeframe),data:this.bars}).then(()=>{
+      const pending=this.readyPromise;
+      this.readyPromise=Promise.resolve(pending).then(()=>{if(this.destroyed||token!==this.loadToken)return;return this.chart.setMarket({symbol:this.symbol(),timeframe:velaTimeframe(this.options.timeframe),data:this.bars});}).then(()=>{
         if(this.destroyed||token!==this.loadToken)return;
-        this.applyStudies();
-        if(!identityChanged&&hadData&&range)this.chart.setVisibleRange(range);
+        this.restoreIndicatorLedger(ledger);this.applyStudies();
+        if(!identityChanged&&hadData&&viewport)this.restoreViewport(viewport);
+        else if(!identityChanged&&hadData&&visibleRange)this.chart.setVisibleRange(visibleRange);
         else this.setVisibleBars(this.visibleBars||'all');
-        this.syncComparisonScale();this.notifyComparison();
+        this.pendingRefreshViewport=null;this.syncComparisonScale();this.notifyComparison();
       });
     } else if(studiesChanged){this.applyStudies();this.syncComparisonScale();this.notifyComparison();}
+  }
+  pushLiveBar(vBar) {
+    if (typeof this.chart.orchestrator?.applyBar === 'function') this.chart.orchestrator.applyBar(vBar);
+    else if (typeof this.chart.applyBar === 'function') this.chart.applyBar(vBar);
+    else this.chart.orchestrator?.renderer?.updateBar?.(vBar);
+  }
+  applyLiveBar(bar) {
+    if (this.destroyed || !this.initialReady || !bar || !this.bars.length) return;
+    if (!['time', 'open', 'high', 'low', 'close'].every(k => velaFinite(bar[k]))) return;
+    const vBar = { ...bar, time: Number(bar.time) * 1000 };
+    const last = this.bars.at(-1);
+    if (last && vBar.time === last.time) this.bars[this.bars.length - 1] = vBar;
+    else if (!last || vBar.time > last.time) this.bars.push(vBar);
+    else return;
+    this.sources.set(this.symbol().slice(5).toLowerCase(), { asset: this.options.asset, bars: this.bars, sourceData: this.options.sourceData });
+    this.pushLiveBar(vBar);
   }
 
   applyDrawingOptions(patch) {
@@ -342,6 +401,9 @@ export class ChartSurface {
   }
   destroy() {
     if (this.destroyed) return;
+    closeFavPopover();
+    this._favBarEl?.remove();
+    this._favBarEl = null;
     this.destroyed = true;
     this.menuObserver?.disconnect();
     this.contentTools?.destroy();this.analysisTools?.dispose();clearTimeout(this.alertEditTimer);
@@ -368,13 +430,37 @@ export class ChartSurface {
     // A fast outer layout switch may dispose this card before its first paint.
     // Keep the document waiting for restore instead of overwriting it with boot state.
     if (!this.initialReady && this.pendingNativeState) return velaClone(this.pendingNativeState);
+    const workspace=this.workspace.getState();
+    if(workspace.charts?.[0])workspace.charts[0].indicators={...workspace.charts[0].indicators,natives:this.chart.indicators().filter(h=>h.nativeType).map(h=>({type:h.nativeType,inputs:velaClone(h.inputValues()),hidden:h.visible===false}))};
     return {
+      viewport: this.captureViewport(),
       version: 1,
       engine: 'vela-core',
-      workspace: this.workspace.getState(),
+      workspace,
       visibleRange: this.chart.getVisibleRange(),
       hostInputs: { comparisons: (this.options.comparisons || []).map((item) => this.symbol(item.asset)), showMA: Boolean(this.options.showMA) },
     };
+  }
+  captureViewport(){
+    const renderer=this.chart.renderer?.renderer,viewport=renderer?.coords?.getViewport?.();
+    return viewport?{barSpacing:viewport.barSpacing,rightOffset:viewport.rightOffset,lastTime:this.bars.at(-1)?.time}:null;
+  }
+  restoreViewport(view){
+    if(!view||!Number.isFinite(view.barSpacing)||!Number.isFinite(view.rightOffset))return false;
+    const renderer=this.chart.renderer?.renderer;
+    if(!renderer?.applyViewport)return false;
+    const added=view.lastTime?this.bars.filter(b=>b.time>view.lastTime).length:0;
+    renderer.applyViewport({barSpacing:view.barSpacing,rightOffset:view.rightOffset-added});return true;
+  }
+  restoreIndicatorLedger(ledger){
+    const available=[...this.chart.indicators()];
+    for(const entry of ledger?.natives||[]){
+      const spec=typeof entry==='string'?{type:entry}:entry;
+      const index=available.findIndex(h=>h.nativeType===spec.type);
+      const handle=index<0?this.chart.addNativeIndicator(spec.type,{inputs:spec.inputs}):available.splice(index,1)[0];
+      if(spec.inputs)handle.setInputs?.(spec.inputs);
+      handle.setVisible?.(!spec.hidden);
+    }
   }
   setNativeState(state) {
     if (!state || this.destroyed) return this.readyPromise;
@@ -396,6 +482,7 @@ export class ChartSurface {
       // Keep the outer card's identity/data authoritative and guarantee an
       // in-place restore, preserving all subscribed chart references.
       this.workspace.applyState({ ...velaClone(state), layout: current.layout, activeCellId: cell.id, charts: [{ ...velaClone(state.charts[0]), id: cell.id, symbol: this.symbol(), provider: 'live', timeframe: velaTimeframe(this.options.timeframe), bars: cell.bars }] });
+      this.restoreIndicatorLedger(state.charts[0].indicators);
       const handles = this.chart.indicators();
       const desiredComparisons = (this.options.comparisons || []).map((item) => this.symbol(item.asset));
       const previousComparisons = saved.hostInputs?.comparisons || desiredComparisons;
@@ -406,10 +493,14 @@ export class ChartSurface {
         this.workspace.active.history.silently(() => this.applyStudies());
       }
       const range = saved.visibleRange;
-      if (range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.from < range.to) {
+      if (!this.restoreViewport(saved.viewport) && range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.from < range.to) {
         this.chart.setVisibleRange(range);
       }
       this.applyTheme();this.syncComparisonScale();this.notifyComparison();
+      const restoredDrawings = this.getDrawingList();
+      this.hideDrawings = restoredDrawings.length > 0 && restoredDrawings.every(d => d.visible === false);
+      this.mountMergedToolbarActions();
+      this.mountTopbarFavorites();
       this.options.magnetMode = this.chart.drawings.getSnapMode();
       this.options.keepDrawing = this.chart.drawings.getStayMode();
     } finally {
@@ -496,6 +587,501 @@ export class ChartSurface {
   getToolCatalog() { return globalThis.Vela.drawingTypes(this.chart.i18n); }
   nativeStyle(style = {}) {
     return { lineColor: style.color || style.lineColor || '#8b9cff', lineWidth: style.lineWidth || 1.5, lineStyle: style.lineStyle || 'solid', fillColor: style.color || style.fillColor || '#8b9cff', fillOpacity: style.fillOpacity ?? .08 };
+  }
+  syncHideDrawingsButton() {
+    const btn = this.container.querySelector('.vela-ws-toolbar [data-host-dtb="hide-drawings"]');
+    if (!btn) return;
+    btn.dataset.active = this.hideDrawings ? '1' : '0';
+    btn.title = this.hideDrawings ? '显示全部绘图 (⌥H)' : '隐藏全部绘图 (⌥H)';
+    btn.setAttribute('aria-label', btn.title);
+    const hit = btn.querySelector('.vela-dtb-hit');
+    if (hit) hit.innerHTML = this.hideDrawings
+      ? '<svg viewBox="0 0 16 16" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.5-5.4 6.5-5.4S14.5 8 14.5 8 12 13.4 8 13.4 1.5 8 1.5 8z" opacity=".45"/><path d="m3 13 10-10"/></svg>'
+      : '<svg viewBox="0 0 16 16" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.5-5.4 6.5-5.4S14.5 8 14.5 8 12 13.4 8 13.4 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/></svg>';
+  }
+  toggleHideDrawings(forceState) {
+    if (this.destroyed || !this.initialReady) return this.hideDrawings;
+    const entries = this.getDrawingList();
+    const next = typeof forceState === 'boolean' ? forceState : !this.hideDrawings;
+    const prevSuppress = this.suppress;
+    this.suppress = true;
+    try {
+      if (next) {
+        this.setAllFlag('visible', false, this.hiddenBefore);
+      } else if (this.hiddenBefore.size) {
+        this.setAllFlag('visible', true, this.hiddenBefore);
+      } else {
+        const toShow = entries.filter(item => item.visible === false);
+        if (toShow.length) this.chart.drawings.updateMany(toShow.map(item => ({ id: item.id, patch: { visible: true } })));
+      }
+      this.hideDrawings = next;
+      this.syncHideDrawingsButton();
+    } finally {
+      this.suppress = prevSuppress;
+    }
+    this.options.onDrawing?.();
+    this.scheduleStateChange();
+    this.options.onHideDrawingsChange?.(this.hideDrawings, entries.length);
+    return this.hideDrawings;
+  }
+  mountMergedToolbarActions() {
+    if (this.destroyed) return;
+    const dtb = this.container.querySelector('.vela-ws-toolbar .vela-dtb');
+    if (!dtb || dtb.querySelector('[data-host-dtb]')) { this.syncHideDrawingsButton(); return; }
+    const collapseBtn = dtb.querySelector('.vela-dtb-collapse');
+    const sep = document.createElement('div'); sep.className = 'vela-host-dtb-sep';
+    const makeBtn = (key, title, svg, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'vela-host-dtb-btn'; b.dataset.hostDtb = key;
+      b.title = title; b.setAttribute('aria-label', title);
+      b.innerHTML = `<span class="vela-dtb-hit">${svg}</span>`;
+      b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+      return b;
+    };
+    const hideBtn = makeBtn('hide-drawings', '隐藏全部绘图 (⌥H)', '', () => this.toggleHideDrawings());
+    const allBtn = makeBtn('all-tools', '全部绘图工具', '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>', () => document.querySelector('#all-drawing-tools')?.click());
+    const objBtn = makeBtn('objects', '绘图对象树', '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>', () => this.openObjectTree(true));
+    const helpBtn = makeBtn('help', '绘图操作说明', '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4M12 17h.01"/></svg>', () => document.querySelector('#drawing-help')?.click());
+    const nodes = [sep, hideBtn, allBtn, objBtn, helpBtn];
+    if (collapseBtn) nodes.forEach(n => dtb.insertBefore(n, collapseBtn));
+    else nodes.forEach(n => dtb.appendChild(n));
+    this.syncHideDrawingsButton();
+  }
+  async ensureIndicatorCatalog() {
+    if (Array.isArray(this._indCatalog) && this._indCatalog.length) return this._indCatalog;
+    const syncList = globalThis.Vela?.nativeIndicatorDescriptors?.(this.chart.i18n);
+    if (Array.isArray(syncList) && syncList.length) {
+      this._indCatalog = syncList.filter(x => x && x.catalog !== false && x.type !== HOST_COMPARE).map(x => ({ type: x.type, title: typeof x.title === 'string' ? x.title : (globalThis.Vela?.msg?.(this.chart.i18n, x.title) || x.type) }));
+    }
+    try {
+      const list = await this.chart.availableNativeIndicators?.();
+      if (Array.isArray(list) && list.length) this._indCatalog = list.filter(x => x && x.type !== HOST_COMPARE);
+    } catch {}
+    return this._indCatalog || [];
+  }
+  syncFavoritesFromStorage(nextTools) {
+    if (this.destroyed || !this.initialReady) return;
+    const tools = Array.isArray(nextTools) ? nextTools : (readSavedList(FAV_TOOLS_KEY) || []);
+    if (typeof this.chart.drawings?.setFavorites === 'function') {
+      this.suppressFavSync = true;
+      try { this.chart.drawings.setFavorites(tools); } finally { this.suppressFavSync = false; }
+    }
+    this.renderTopbarFavorites();
+  }
+  mountTopbarFavorites() {
+    if (this.destroyed) return;
+    const topbar = this.container.querySelector('.vela-widget-topbar');
+    if (!topbar) return;
+    let strip = topbar.querySelector('.vela-fav-strip');
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.className = 'vela-fav-strip';
+      strip.setAttribute('role', 'toolbar');
+      strip.setAttribute('aria-label', '收藏快捷栏');
+      const rightHost = topbar.querySelector('.vela-topbar-right');
+      if (rightHost) topbar.insertBefore(strip, rightHost);
+      else topbar.appendChild(strip);
+    }
+    this.mountFloatingFavBar();
+    void this.ensureIndicatorCatalog().then(() => { if (!this.destroyed) this.renderTopbarFavorites(); });
+    this.renderTopbarFavorites();
+  }
+  mountFloatingFavBar() {
+    if (this.destroyed) return;
+    const host = this.container.closest('.chart-card') || this.container;
+    if (!host) return;
+    let bar = host.querySelector('.vela-tv-favbar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'vela-tv-favbar';
+      bar.setAttribute('role', 'toolbar');
+      bar.setAttribute('aria-label', '收藏画图工具栏');
+      const grip = document.createElement('div');
+      grip.className = 'vela-tv-favbar-grip';
+      grip.setAttribute('aria-label', '按住拖动工具栏位置');
+      grip.dataset.tipTitle = '收藏画图工具栏';
+      grip.dataset.tipCat = '拖动';
+      grip.dataset.tipSub = '按住拖动整条工具栏位置';
+      grip.innerHTML = '<svg viewBox="0 0 12 16" fill="currentColor" stroke="none"><circle cx="3.5" cy="3.5" r="1.15"/><circle cx="8.5" cy="3.5" r="1.15"/><circle cx="3.5" cy="8" r="1.15"/><circle cx="8.5" cy="8" r="1.15"/><circle cx="3.5" cy="12.5" r="1.15"/><circle cx="8.5" cy="12.5" r="1.15"/></svg>';
+      const items = document.createElement('div');
+      items.className = 'vela-tv-favbar-items';
+      bar.append(grip, items);
+      host.appendChild(bar);
+    }
+    this._favBarEl = bar;
+    if (!bar.dataset.favBarBound) {
+      bar.dataset.favBarBound = '1';
+      this.bindFloatingFavBarDrag(bar);
+      const onResize = () => this.applyFavBarPos();
+      const onSyncPos = (ev) => { if (ev?.detail) this.applyFavBarPos(ev.detail); };
+      window.addEventListener('resize', onResize);
+      window.addEventListener('guanlan:favbar-pos', onSyncPos);
+      this.unsubs.push(() => {
+        window.removeEventListener('resize', onResize);
+        window.removeEventListener('guanlan:favbar-pos', onSyncPos);
+      });
+    }
+    this.applyFavBarPos();
+  }
+  applyFavBarPos(pos) {
+    const bar = this._favBarEl;
+    if (!bar || this.destroyed) return;
+    let p = pos && Number.isFinite(pos.x) && Number.isFinite(pos.y) ? pos : readFavBarPos();
+    if (!p) {
+      const tr = this.container.querySelector('.vela-widget-topbar')?.getBoundingClientRect();
+      p = { x: Math.round(tr ? tr.left + 150 : 220), y: Math.round(tr ? tr.top + 2 : 84) };
+    }
+    const w = bar.offsetWidth || 240;
+    const h = bar.offsetHeight || 40;
+    const maxX = Math.max(6, window.innerWidth - w - 6);
+    const maxY = Math.max(6, window.innerHeight - h - 6);
+    const x = Math.round(Math.max(6, Math.min(maxX, p.x)));
+    const y = Math.round(Math.max(6, Math.min(maxY, p.y)));
+    bar.style.left = `${x}px`;
+    bar.style.top = `${y}px`;
+  }
+  bindFloatingFavBarDrag(bar) {
+    bar.addEventListener('dragstart', (e) => e.preventDefault());
+    let drag = null, tipEl = null, tipTimer = 0, tipVisible = false;
+    const hideTip = () => {
+      if (tipTimer) { clearTimeout(tipTimer); tipTimer = 0; }
+      tipVisible = false;
+      if (tipEl) tipEl.classList.remove('show');
+    };
+    const showTip = (targetEl) => {
+      if (this.destroyed || !targetEl || !bar.contains(targetEl)) return;
+      const title = targetEl.dataset.tipTitle;
+      if (!title) return;
+      if (!tipEl || !tipEl.isConnected) {
+        tipEl = document.createElement('div');
+        tipEl.className = 'vela-tv-fav-tip';
+        const head = document.createElement('div'); head.className = 'vela-tv-fav-tip-head';
+        const titleSpan = document.createElement('span'); titleSpan.className = 'vela-tv-fav-tip-title';
+        const catSpan = document.createElement('span'); catSpan.className = 'vela-tv-fav-tip-cat';
+        const subDiv = document.createElement('div'); subDiv.className = 'vela-tv-fav-tip-sub';
+        head.append(titleSpan, catSpan);
+        tipEl.append(head, subDiv);
+        document.body.appendChild(tipEl);
+      }
+      const tSpan = tipEl.querySelector('.vela-tv-fav-tip-title');
+      const cSpan = tipEl.querySelector('.vela-tv-fav-tip-cat');
+      const sDiv = tipEl.querySelector('.vela-tv-fav-tip-sub');
+      tSpan.textContent = title;
+      const cat = targetEl.dataset.tipCat || '';
+      cSpan.textContent = cat; cSpan.hidden = !cat;
+      const sub = targetEl.dataset.tipSub || '';
+      sDiv.textContent = sub; sDiv.hidden = !sub;
+      const r = targetEl.getBoundingClientRect();
+      const tw = tipEl.offsetWidth || 160;
+      const th = tipEl.offsetHeight || 42;
+      const left = Math.round(Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2)));
+      let top = Math.round(r.bottom + 8);
+      if (top + th > window.innerHeight - 8) top = Math.round(Math.max(8, r.top - th - 8));
+      tipEl.style.left = `${left}px`;
+      tipEl.style.top = `${top}px`;
+      tipEl.classList.add('show');
+      tipVisible = true;
+    };
+    bar.addEventListener('pointerover', (e) => {
+      if (this.destroyed || (drag && (drag.active || drag.mode === 'move'))) return;
+      const tipTarget = e.target?.closest?.('[data-tip-title]');
+      if (!tipTarget || !bar.contains(tipTarget)) return;
+      if (tipTimer) { clearTimeout(tipTimer); tipTimer = 0; }
+      if (tipVisible) { showTip(tipTarget); return; }
+      tipTimer = setTimeout(() => {
+        tipTimer = 0;
+        if (!this.destroyed && !(drag && (drag.active || drag.mode === 'move'))) showTip(tipTarget);
+      }, 100);
+    });
+    bar.addEventListener('pointerout', (e) => {
+      const next = e.relatedTarget?.closest?.('[data-tip-title]');
+      if (!next || !bar.contains(next)) hideTip();
+    });
+    bar.addEventListener('pointerleave', hideTip);
+    const clearIndicators = () => {
+      bar.classList.remove('is-moving');
+      bar.querySelectorAll('.vela-tv-favbar-btn').forEach(el => el.classList.remove('fav-dragging', 'fav-drop-left', 'fav-drop-right'));
+    };
+    const updateSortTarget = (clientX, clientY) => {
+      if (!drag || drag.mode !== 'sort' || !drag.active) return;
+      if (drag.ghost) {
+        drag.ghost.style.left = `${Math.round(clientX - drag.offsetX)}px`;
+        drag.ghost.style.top = `${Math.round(clientY - drag.offsetY)}px`;
+      }
+      const itemsBox = bar.querySelector('.vela-tv-favbar-items');
+      if (!itemsBox) return;
+      const sr = itemsBox.getBoundingClientRect();
+      if (clientX < sr.left + 24) itemsBox.scrollLeft -= 8;
+      else if (clientX > sr.right - 24) itemsBox.scrollLeft += 8;
+      itemsBox.querySelectorAll('.vela-tv-favbar-btn').forEach(el => el.classList.remove('fav-drop-left', 'fav-drop-right'));
+      const peers = [...itemsBox.querySelectorAll('.vela-tv-favbar-btn[data-fav-type]')].filter(el => el.dataset.favType !== drag.favType);
+      if (!peers.length) { drag.target = null; return; }
+      let bestEl = null; let bestDist = Infinity; let bestPos = 'before';
+      for (const el of peers) {
+        const r = el.getBoundingClientRect();
+        const mid = r.left + r.width / 2;
+        const d = Math.abs(clientX - mid);
+        if (d < bestDist) { bestDist = d; bestEl = el; bestPos = clientX < mid ? 'before' : 'after'; }
+      }
+      if (bestEl) {
+        bestEl.classList.add(bestPos === 'before' ? 'fav-drop-left' : 'fav-drop-right');
+        drag.target = { type: bestEl.dataset.favType, pos: bestPos };
+      }
+    };
+    const finish = (commit) => {
+      const st = drag;
+      if (!st) return;
+      drag = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      window.removeEventListener('keydown', onKey);
+      if (st.ghost) st.ghost.remove();
+      clearIndicators();
+      if (st.mode === 'move') {
+        if (commit && st.moved && st.lastPos && !this.destroyed) {
+          writeFavBarPos(st.lastPos);
+          window.dispatchEvent(new CustomEvent('guanlan:favbar-pos', { detail: st.lastPos }));
+        } else if (!commit && st.origPos && !this.destroyed) {
+          this.applyFavBarPos(st.origPos);
+        }
+        return;
+      }
+      if (st.active) bar._suppressClickUntil = Date.now() + 300;
+      if (!commit || !st.active || !st.target || this.destroyed) return;
+      const liveTools = typeof this.chart.drawings?.favorites === 'function' ? this.chart.drawings.favorites() : [];
+      const curList = mergeOrdered(readSavedList(FAV_TOOLS_KEY), liveTools);
+      const next = curList.filter(x => x !== st.favType);
+      let idx = next.indexOf(st.target.type);
+      if (idx === -1) return;
+      if (st.target.pos === 'after') idx += 1;
+      next.splice(idx, 0, st.favType);
+      writeSavedList(FAV_TOOLS_KEY, next);
+      this.options.onFavoritesChange?.(next);
+      this.renderFloatingFavBar();
+    };
+    const onMove = (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      if (this.destroyed) { finish(false); return; }
+      if (drag.mode === 'move') {
+        e.preventDefault();
+        const dx = e.clientX - drag.startX;
+        const dy = e.clientY - drag.startY;
+        if (Math.hypot(dx, dy) > 1) drag.moved = true;
+        this.applyFavBarPos({ x: drag.origPos.x + dx, y: drag.origPos.y + dy });
+        drag.lastPos = { x: parseFloat(bar.style.left) || drag.origPos.x, y: parseFloat(bar.style.top) || drag.origPos.y };
+        return;
+      }
+      if (!drag.active) {
+        if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) <= 6) return;
+        drag.active = true;
+        bar._suppressClickUntil = Date.now() + 300;
+        closeFavPopover();
+        drag.btn.classList.add('fav-dragging');
+        const ghost = drag.btn.cloneNode(true);
+        ghost.className = 'vela-tv-fav-ghost';
+        document.body.appendChild(ghost);
+        drag.ghost = ghost;
+      }
+      e.preventDefault();
+      updateSortTarget(e.clientX, e.clientY);
+    };
+    const onUp = (e) => { if (!drag || e.pointerId !== drag.pointerId) return; finish(true); };
+    const onCancel = () => finish(false);
+    const onKey = (e) => { if (e.key === 'Escape') finish(false); };
+    bar.addEventListener('pointerdown', (e) => {
+      hideTip();
+      e.stopPropagation();
+      if (this.destroyed || e.button !== 0) return;
+      const grip = e.target?.closest?.('.vela-tv-favbar-grip');
+      if (grip && bar.contains(grip)) {
+        e.preventDefault();
+        finish(false);
+        const rect = bar.getBoundingClientRect();
+        const origPos = { x: Number.isFinite(parseFloat(bar.style.left)) ? parseFloat(bar.style.left) : rect.left, y: Number.isFinite(parseFloat(bar.style.top)) ? parseFloat(bar.style.top) : rect.top };
+        bar.classList.add('is-moving');
+        drag = { mode: 'move', pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, origPos, lastPos: origPos, moved: false };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onCancel);
+        window.addEventListener('blur', onCancel);
+        window.addEventListener('keydown', onKey);
+        return;
+      }
+      const btn = e.target?.closest?.('.vela-tv-favbar-btn[data-fav-type]');
+      if (!btn || !bar.contains(btn)) return;
+      finish(false);
+      const r = btn.getBoundingClientRect();
+      drag = {
+        mode: 'sort', pointerId: e.pointerId, favType: btn.dataset.favType, btn,
+        startX: e.clientX, startY: e.clientY,
+        offsetX: e.clientX - r.left, offsetY: e.clientY - r.top,
+        active: false, ghost: null, target: null,
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('blur', onCancel);
+      window.addEventListener('keydown', onKey);
+    });
+    this.unsubs.push(() => { hideTip(); tipEl?.remove(); tipEl = null; finish(false); });
+  }
+  renderFloatingFavBar() {
+    if (this.destroyed) return;
+    const bar = this._favBarEl;
+    if (!bar) return;
+    const itemsBox = bar.querySelector('.vela-tv-favbar-items');
+    if (!itemsBox) return;
+    const toolCatalog = globalThis.Vela?.drawingTypes?.(this.chart.i18n) || [];
+    const toolByType = new Map(toolCatalog.map(t => [t.type, t]));
+    const liveTools = typeof this.chart.drawings?.favorites === 'function' ? this.chart.drawings.favorites() : [];
+    const favTools = mergeOrdered(readSavedList(FAV_TOOLS_KEY), liveTools);
+    if (!favTools.length) {
+      bar.hidden = true;
+      itemsBox.replaceChildren();
+      return;
+    }
+    bar.hidden = false;
+    const activeTool = this.chart.drawings?.getTool?.();
+    itemsBox.replaceChildren();
+    for (const type of favTools) {
+      const meta = toolByType.get(type);
+      const catMeta = TOOL_META_BY_TYPE.get(type);
+      const label = catMeta?.labelZh || meta?.label || type;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `vela-tv-favbar-btn${activeTool === type ? ' active' : ''}`;
+      btn.dataset.favType = type;
+      btn.dataset.tipTitle = label;
+      if (catMeta?.groupZh) btn.dataset.tipCat = catMeta.groupZh;
+      btn.dataset.tipSub = '左键切换 · 拖动排序 · 右键取消收藏';
+      btn.setAttribute('aria-label', label);
+      btn.innerHTML = meta?.icon || '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2.2l1.75 3.55 3.9.55-2.8 2.75.65 3.9L8 11.1l-3.5 1.85.65-3.9-2.8-2.75 3.9-.55z"/></svg>';
+      btn.addEventListener('click', (e) => {
+        if (Date.now() < (bar._suppressClickUntil || 0)) { e.preventDefault(); e.stopPropagation(); return; }
+        e.stopPropagation();
+        const cur = this.chart.drawings.getTool();
+        this.chart.drawings.setMode(null);
+        this.chart.drawings.setTool(cur === type ? null : type);
+      });
+      btn.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); this.chart.drawings.setFavorite(type, false); });
+      itemsBox.appendChild(btn);
+    }
+    this.applyFavBarPos();
+  }
+  renderTopbarFavorites() {
+    if (this.destroyed) return;
+    const strip = this.container.querySelector('.vela-widget-topbar .vela-fav-strip');
+    if (strip) {
+      const favInds = readSavedList(FAV_INDS_KEY) || [];
+      const indByType = new Map((this._indCatalog || []).map(x => [x.type, x]));
+      const activeIndSet = new Set((this.chart.indicators?.() || []).map(h => h.nativeType).filter(Boolean));
+      strip.replaceChildren();
+      const indSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19h18M5 15V9m5 6V5m5 9v-3m5 4V3M3 15l5-3 5 1 8-8"/></svg>';
+      for (const type of favInds) {
+        const meta = indByType.get(type);
+        const title = meta?.title || type.toUpperCase();
+        const on = activeIndSet.has(type);
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = `vela-fav-chip${on ? ' active' : ''}`;
+        btn.title = `${title}（左键${on ? '移除' : '添加'}指标 · 右键取消收藏）`;
+        const ic = document.createElement('span'); ic.className = 'vela-fav-icon'; ic.innerHTML = indSvg;
+        const txt = document.createElement('span'); txt.textContent = title;
+        btn.append(ic, txt);
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const hits = (this.chart.indicators() || []).filter(h => h.nativeType === type);
+          if (hits.length) hits.forEach(h => h.remove());
+          else this.chart.addNativeIndicator(type);
+          this.renderTopbarFavorites();
+          this.scheduleStateChange();
+        });
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const next = (readSavedList(FAV_INDS_KEY) || []).filter(x => x !== type);
+          writeSavedList(FAV_INDS_KEY, next);
+          this.options.onFavoritesChange?.(mergeOrdered(readSavedList(FAV_TOOLS_KEY), this.chart.drawings?.favorites?.() || []));
+          this.renderTopbarFavorites();
+        });
+        strip.appendChild(btn);
+      }
+      const favTools = this.chart.drawings?.favorites?.() || [];
+      const mgr = document.createElement('button');
+      mgr.type = 'button'; mgr.className = 'vela-fav-manage-btn';
+      mgr.title = '管理收藏的常用指标与画图工具';
+      mgr.textContent = (favTools.length || favInds.length) ? '★ 收藏' : '＋ 收藏指标/工具';
+      mgr.addEventListener('click', (e) => { e.stopPropagation(); void this.openFavoritesPopover(mgr); });
+      strip.appendChild(mgr);
+    }
+    this.renderFloatingFavBar();
+  }
+  async openFavoritesPopover(anchor) {
+    const wasOpen = document.querySelector('.vela-fav-popover');
+    closeFavPopover();
+    if (wasOpen && wasOpen._anchor === anchor) return;
+    const inds = await this.ensureIndicatorCatalog();
+    if (this.destroyed) return;
+    const tools = (globalThis.Vela?.drawingTypes?.(this.chart.i18n) || []).filter(t => t && t.type);
+    const pop = document.createElement('div');
+    pop.className = 'vela-fav-popover'; pop._anchor = anchor;
+    const head = document.createElement('div'); head.className = 'vela-fav-pop-head';
+    const search = document.createElement('input'); search.type = 'search'; search.placeholder = '搜索指标或画图工具…';
+    head.appendChild(search);
+    const body = document.createElement('div'); body.className = 'vela-fav-pop-body';
+    const renderBody = () => {
+      const q = search.value.trim().toLowerCase();
+      const favTools = new Set(this.chart.drawings?.favorites?.() || []);
+      const favInds = new Set(readSavedList(FAV_INDS_KEY) || []);
+      body.replaceChildren();
+      const mInds = inds.filter(x => !q || String(x.title || '').toLowerCase().includes(q) || String(x.type || '').toLowerCase().includes(q));
+      if (mInds.length) {
+        const h1 = document.createElement('div'); h1.className = 'vela-fav-pop-title'; h1.textContent = '技术指标'; body.appendChild(h1);
+        for (const item of mInds) {
+          const starred = favInds.has(item.type);
+          const row = document.createElement('button'); row.type = 'button'; row.className = `vela-fav-pop-row${starred ? ' starred' : ''}`;
+          const lbl = document.createElement('span'); lbl.textContent = item.title || item.type;
+          const star = document.createElement('span'); star.className = 'vela-fav-star'; star.textContent = starred ? '★' : '☆';
+          row.append(lbl, star);
+          row.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const cur = readSavedList(FAV_INDS_KEY) || [];
+            const next = cur.includes(item.type) ? cur.filter(x => x !== item.type) : [...cur, item.type];
+            writeSavedList(FAV_INDS_KEY, next);
+            this.options.onFavoritesChange?.(this.chart.drawings?.favorites?.() || []);
+            this.renderTopbarFavorites(); renderBody();
+          });
+          body.appendChild(row);
+        }
+      }
+      const mTools = tools.filter(t => !q || String(t.label || '').toLowerCase().includes(q) || String(t.type || '').toLowerCase().includes(q));
+      if (mTools.length) {
+        const h2 = document.createElement('div'); h2.className = 'vela-fav-pop-title'; h2.textContent = '画图工具'; body.appendChild(h2);
+        for (const item of mTools) {
+          const starred = favTools.has(item.type);
+          const row = document.createElement('button'); row.type = 'button'; row.className = `vela-fav-pop-row${starred ? ' starred' : ''}`;
+          const ic = document.createElement('span'); ic.className = 'vela-fav-icon'; ic.innerHTML = item.icon || '';
+          const lbl = document.createElement('span'); lbl.textContent = item.label || item.type;
+          const star = document.createElement('span'); star.className = 'vela-fav-star'; star.textContent = starred ? '★' : '☆';
+          row.append(ic, lbl, star);
+          row.addEventListener('click', (e) => { e.stopPropagation(); this.chart.drawings.setFavorite(item.type, !starred); renderBody(); });
+          body.appendChild(row);
+        }
+      }
+    };
+    renderBody();
+    search.addEventListener('input', renderBody);
+    pop.append(head, body);
+    document.body.appendChild(pop);
+    const ar = anchor.getBoundingClientRect();
+    pop.style.left = `${Math.max(8, Math.min(ar.left, window.innerWidth - 308))}px`;
+    pop.style.top = `${Math.min(ar.bottom + 6, window.innerHeight - 240)}px`;
+    const cleanup = () => { closeFavPopover(); document.removeEventListener('pointerdown', onOutside, true); document.removeEventListener('keydown', onEsc, true); };
+    const onOutside = (ev) => { if (!pop.contains(ev.target) && ev.target !== anchor) cleanup(); };
+    const onEsc = (ev) => { if (ev.key === 'Escape') cleanup(); };
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onEsc, true);
+    setTimeout(() => search.focus(), 10);
   }
   setAllFlag(key, enabled, before) {
     const restrictive = key === 'visible' ? !enabled : enabled;

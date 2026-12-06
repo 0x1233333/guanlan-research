@@ -1,14 +1,17 @@
 export const THEME_STORAGE_KEY = 'research.terminal.theme.v1';
 export const THEME_DEFAULTS = Object.freeze({
-  dark: { background:'#0c1118', text:'#dfe7ee', grid:'#202a35', accent:'#7bd9b6', up:'#29c7ac', down:'#ed7482' },
-  light: { background:'#ffffff', text:'#202c39', grid:'#e4e9ef', accent:'#087f73', up:'#087f69', down:'#c43b51' },
+  dark: { background:'#131722', text:'#d1d4dc', grid:'#1f2430', accent:'#7bd9b6', up:'#089981', down:'#f23645' },
+  light: { background:'#ffffff', text:'#131722', grid:'#eff1f5', accent:'#087f73', up:'#089981', down:'#f23645' },
 });
 const copy = value => JSON.parse(JSON.stringify(value));
 export function normalizeTheme(value) {
   const result = { version:1, mode:['light','dark','system'].includes(value?.mode)?value.mode:'dark', colors:copy(THEME_DEFAULTS) };
   for (const mode of ['light','dark']) for (const key of Object.keys(THEME_DEFAULTS[mode])) {
     const color = value?.colors?.[mode]?.[key];
-    if (typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)) result.colors[mode][key]=color.toLowerCase();
+    if (typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)) {
+      const lower=color.toLowerCase();
+      result.colors[mode][key]=lower;
+    }
   }
   return result;
 }

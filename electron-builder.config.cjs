@@ -1,7 +1,7 @@
 module.exports={
   appId:'app.guanlan.research',productName:'Guanlan Research',electronVersion:'45.6.1',
   directories:{app:'release/app',output:'dist',buildResources:'assets/desktop'},
-  files:['backend.mjs','desktop/**','prototype/**','icon.png','LICENSE','WS-LICENSE.txt','package.json','!node_modules/**'],asar:true,npmRebuild:false,
+  files:['backend.mjs','desktop/**','prototype/**','icon.png','LICENSE','WS-LICENSE.txt','THIRD-PARTY-LICENSES.txt','package.json','!node_modules/**'],asar:true,npmRebuild:false,
   artifactName:'Guanlan-${version}-${os}-${arch}.${ext}',
   mac:{category:'public.app-category.finance',target:[{target:'dmg',arch:['arm64','x64']},{target:'zip',arch:['arm64','x64']}],icon:'assets/desktop/icon.png',identity:'-',notarize:false},
   dmg:{title:'Guanlan Research',contents:[{x:140,y:180},{x:420,y:180,type:'link',path:'/Applications'}]},

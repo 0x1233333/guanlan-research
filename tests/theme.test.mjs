@@ -25,5 +25,5 @@ test('explicit modes ignore system events and a save failure never reports persi
 });
 test('invalid stored colors cannot inject CSS or remove required palette values',()=>{
   const result=normalizeTheme({mode:'bad',colors:{dark:{background:'red;display:none',accent:'#112233',up:null}}});
-  assert.equal(result.mode,'dark');assert.equal(result.colors.dark.accent,'#112233');assert.equal(result.colors.dark.background,'#0c1118');assert.equal(result.colors.dark.up,'#29c7ac');
+  assert.equal(result.mode,'dark');assert.equal(result.colors.dark.accent,'#112233');assert.equal(result.colors.dark.background,'#131722');assert.equal(result.colors.dark.up,'#089981');
 });

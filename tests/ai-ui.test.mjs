@@ -86,3 +86,12 @@ test('closing settings while discovery is pending prevents a late connection upd
   t.mock.method(globalThis,'fetch',url=>url.endsWith('/settings')?Promise.resolve(json({settings})):status.promise);
   const panel=mountAISettings(container);await flush();const previous=$('status').textContent;panel.destroy();status.resolve(json({status:connected('codex')}));await flush();assert.equal($('status').textContent,previous);
 });
+
+test('failed interval research retries the same captured selection until explicitly cleared',async t=>{
+  const {container,$}=dom(t),submitted=[];let currentContexts=0;
+  t.mock.method(globalThis,'fetch',(url,options)=>Promise.resolve(url.endsWith('/settings')?json({settings}):url.includes('/status')?json({status:connected('codex')}):options.method==='POST'?(submitted.push(JSON.parse(options.body)),json({job:{id:'range-retry'}})):json({job:{state:'failed',error:{message:'temporary failure'}}})));
+  const panel=mountAIResearch(container,{getContext:()=>{currentContexts++;return {kind:'workspace'};}});t.after(()=>panel.destroy());await flush();
+  const selection={kind:'chart-range',drawingId:'range-original',selection:{symbol:'BTCUSDT',from:100,to:200},observations:[]};await panel.runSelection(selection);assert.equal(submitted[0].context.drawingId,'range-original');
+  await $('run').fire('click');assert.equal(submitted[1].context.drawingId,'range-original');assert.equal(currentContexts,0);
+  await $('clear-range').fire('click');await $('run').fire('click');assert.equal(submitted[2].context.kind,'workspace');assert.equal(currentContexts,1);
+});

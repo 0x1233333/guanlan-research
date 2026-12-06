@@ -1,3 +1,5 @@
+import {TIMEFRAMES} from './prototype/timeframes.js';
+import {assetFromId} from './prototype/market-symbols.js';
 import { isWorkspaceOrigin } from './request-access.mjs';
 import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,14 +14,15 @@ export function alertReached(rule, price, previous) {
 
 function alertTimeframe(catalog,asset,source){
   if(!catalog)return '15m';
+  const portable=assetFromId(asset);if(portable&&!catalog.assets.some(a=>a.id===asset)){const mapped=portable.sources.map(s=>({...s,timeframes:catalog.sources.find(p=>p.id===s.id)?.timeframes||TIMEFRAMES}));catalog={...catalog,assets:[...catalog.assets,{...portable,sources:mapped}]};}
   const mappings=catalog.assets.find(a=>a.id===asset)?.sources?.filter(s=>(source==='auto'&&!s.proxy)||s.id===source)||[];
   const frames=new Set(mappings.flatMap(s=>s.timeframes||[]));
-  const chosen=['15m','1m','5m','30m','1h','4h','1d','1w'].find(frame=>frames.has(frame));
+  const chosen=['15m',...TIMEFRAMES.filter(t=>t!=='15m')].find(frame=>frames.has(frame));
   if(!chosen)throw new Error('所选来源没有此品种的可用告警周期');
   return chosen;
 }
 
-export function createAlertService({ fetchMarketBars, getMarketCatalog, storagePath = path.resolve(process.env.GUANLAN_DATA_DIR||'data','alerts.json'), intervalMs = 30000, fetchTimeoutMs = 20000 }) {
+export function createAlertService({ fetchMarketBars, getMarketCatalog, authorizeBearer=()=>false, storagePath = path.resolve(process.env.GUANLAN_DATA_DIR||'data','alerts.json'), intervalMs = 10000, fetchTimeoutMs = 20000 }) {
   let records = [], events = [], timer = null, pollTask = null, pollAbort = null, lastPoll = null, saveChain = Promise.resolve(), generation = 0, stopped = false;
   const ready = readFile(storagePath, 'utf8').then(t => {
     const saved = JSON.parse(t);
@@ -53,8 +56,8 @@ export function createAlertService({ fetchMarketBars, getMarketCatalog, storageP
     // while the feed is pending must not be undone by that older feed response.
     const active = records.filter(r => r.status === 'active').map(r => ({ ...r }));
     const results = new Map();
-    await Promise.all([...new Set(active.map(r => `${r.asset}:${r.source}`))].map(async key => {
-      const [asset, source] = key.split(':');
+    await Promise.all([...new Set(active.map(r => `${r.asset}\0${r.source}`))].map(async key => {
+      const [asset, source] = key.split('\0');
       try { results.set(key, { data: await fetchQuote(asset, source, signal) }); }
       catch (error) { results.set(key, { error: error.message }); }
     }));
@@ -64,7 +67,7 @@ export function createAlertService({ fetchMarketBars, getMarketCatalog, storageP
     for (const snapshot of active) {
       const r = records.find(record => record.id === snapshot.id);
       if (!r || r.status !== 'active' || r.armedAt !== snapshot.armedAt || (r.revision || 0) !== (snapshot.revision || 0)) continue;
-      const result = results.get(`${r.asset}:${r.source}`); r.checkedAt = now; changed = true;
+      const result = results.get(`${r.asset}\0${r.source}`); r.checkedAt = now; changed = true;
       if (!result || result.error) { r.error = result?.error || '行情获取失败'; continue; }
       const data = result.data, q = data?.quote;
       r.sourceName = data?.source?.name; r.delayLabel = data?.delay?.label;
@@ -99,7 +102,7 @@ export function createAlertService({ fetchMarketBars, getMarketCatalog, storageP
     const catalog=getMarketCatalog?await getMarketCatalog():null;
     const assets=catalog?.assets?.map(a=>a.id)||['spx', 'gold', 'btc', 'hsi', 'sh', 'oil', 'dxy', 'eth'];
     const sources=catalog?.sources?.map(s=>s.id)||['auto', 'yahoo', 'binance', 'tradingview', 'eastmoney', 'tencent', 'stooq'];
-    if (!assets.includes(rule.asset)) throw new Error('不支持的品种');
+    if (!assets.includes(rule.asset)&&!assetFromId(rule.asset)) throw new Error('不支持的品种');
     if (!sources.includes(rule.source)) throw new Error('不支持的数据源');
     alertTimeframe(catalog,rule.asset,rule.source);
     if (!Number.isFinite(rule.price) || rule.price <= 0) throw new Error('告警价格必须大于0');
@@ -107,12 +110,13 @@ export function createAlertService({ fetchMarketBars, getMarketCatalog, storageP
   }
   async function handle(req, res, url) {
     if (!/^\/api\/alerts(?:\/|$)/.test(url.pathname)) return false;
+    const bearer=authorizeBearer(req);if(bearer&&req.headers.origin)res.setHeader('Access-Control-Allow-Origin',req.headers.origin);
     try {
       await ready;
       const route = /^\/api\/alerts(?:\/([^/]+))?$/.exec(url.pathname);
       if (!route) { reply(res, 404, { ok: false, error: { message: '告警接口不存在' } }); return true; }
       if (req.method !== 'GET') {
-        if (!isWorkspaceOrigin(req)) { reply(res, 403, { ok: false, error: { message: '仅接受当前工作台操作' } }); return true; }
+        if (!bearer&&!isWorkspaceOrigin(req)) { reply(res, 403, { ok: false, error: { message: '仅接受当前工作台操作' } }); return true; }
         if (['POST', 'PATCH'].includes(req.method) && !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) { reply(res, 415, { ok: false, error: { message: '请求必须为 JSON' } }); return true; }
       }
       const id = route[1];

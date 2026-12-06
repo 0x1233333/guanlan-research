@@ -38,9 +38,9 @@ chown -R guanlan:guanlan /var/lib/guanlan
 
 网页自动使用登录会话同步当前站点的绘图和笔记，不在 IndexedDB 中保存个人同步密钥。离线时保留本地资料，联网后继续补传和冲突处理。退出不会删除本机笔记，但将阻止在线访问服务器；使用共享电脑时应另行清理浏览器的站点资料。
 
-桌面应用接入此服务器时仍使用独立的同步令牌，取自服务器资料目录中的 `personal-sync/access.json`。该令牌只授权 `/api/sync/status`、`exchange` 和 `resolve`，不能调用行情、AI 或账户设置。请私下配置，不要提交到 Git 或公开消息。
+桌面应用接入此服务器时仍使用独立的同步令牌，取自服务器资料目录中的 `personal-sync/access.json`。0.9.0令牌授权 `/api/sync/status`、`exchange`、`resolve` 以及价格告警 CRUD；不能调用行情、AI 或账户设置。请私下配置，不要提交到 Git 或公开消息。
 
-TradingView 账户不会从开发电脑自动迁移。无账户也可以使用已有公开行情通道。当前二次验证窗口依赖桌面图形环境；无桌面 Linux 服务器上的真人 TV 二次验证未完成适配，不将研究终端网页登录等同于 TV 登录。
+TradingView 账户不会从开发电脑自动迁移。无账户也可以使用已有公开行情通道。Web 服务器可安装 Chromium 并设置 `TRADINGVIEW_BROWSER_PATH` 和 `GUANLAN_TV_WEB_VERIFICATION=1`，通过网页内官方验证页面完成二次验证，不要求服务器显示物理桌面。浏览器依赖和启动权限仍须满足；研究终端登录与 TV 登录相互独立。详见 [TradingView 账户](tradingview-account.md)。
 
 服务器上的 AI 可以使用用户配置的模型 API；若要使用 CLI，须在服务用户环境中独立安装和授权。网页不能自动借用访问者电脑上的 Codex 或 Antigravity。
 
@@ -55,3 +55,21 @@ systemctl restart guanlan
 代码与资料目录分离。升级时保留 `/var/lib/guanlan` 和 `/etc/guanlan/guanlan.env`，部署新代码后重启。备份资料时停止服务或使用 SQLite 在线备份，避免只复制主文件而遗漏 WAL。备份包含自己的账户配置与会话，应作为私密资料处理。
 
 验收应覆盖：未登录 API 返回 401、错误密码拒绝、正常网页登录、真实行情、两个浏览器的笔记与绘图同步、服务重启后会话保留、退出后旧会话失效。不能只检查 `/login` 页面能打开。
+
+## 代理、推送和离线缓存（0.9.0）
+
+TradingView 行情及报价 WebSocket 支持 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 和对应小写变量，遵循 `NO_PROXY`，支持需要认证的 HTTP(S) CONNECT 代理。普通 `fetch` 需 Node 的环境代理支持；建议使用已验证的 Node 26.9，或确认所用 Node 24 小版本支持 `NODE_USE_ENV_PROXY=1`。
+
+```sh
+export HTTPS_PROXY=http://127.0.0.1:你的代理端口
+export HTTP_PROXY="$HTTPS_PROXY"
+export NO_PROXY=localhost,127.0.0.1,::1,.eastmoney.com
+export NODE_USE_ENV_PROXY=1
+npm start
+```
+
+仅填写实际可达的代理，不在代码里固定端口。网络失败在搜索来源状态和行情错误中显示；不能因此把其他交易所或期货当成原品种。现货的期货代理映射需在界面确认一次。
+
+`/api/market/stream` 是 SSE：反向代理应关闭响应缓冲并保留长连接（例如 `proxy_buffering off`、`proxy_read_timeout 75s`）。上游 WebSocket 在无订阅 15 秒后回收；连接中断时前端继续轮询。推送只更新来源匹配的报价，蜡烛 OHLCV 使用真实 K 线响应增量更新。
+
+PWA 需要受信任 HTTPS 或 localhost。仅绕过自签证书警告不保证浏览器允许 Service Worker；应使设备信任证书。应用逐个缓存文件，非核心图标失败不阻断安装；核心代码不完整时保留旧版本。新版本在界面提示，保存后更新，避免编辑过程中替换一半代码。缓存不包含 API、登录页面或账户令牌。离线绘图和笔记仍写入 IndexedDB。

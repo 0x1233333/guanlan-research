@@ -50,7 +50,7 @@
 
 认证方式：`none`、`bearer`、`header`。header 另需 headerName，例如 X-API-Key；禁止 Cookie、Host、Origin、代理和连接管理头。密钥只放认证头，不支持把密钥放 URL。PUT 时 auth.secret 未出现或为空字符串表示保留；null 表示删除。
 
-当前规范周期：1m/5m/15m/30m/1h/4h/1d/1w。最多 24 个来源，每源最多 32 条映射；单次最多 1000 柱，来源可配置更低上限；超时 1000–30000 毫秒，响应最多 4 MB。HTTP 仅允许显式启用的本机/私有局域网地址（包括 .local）；远端必须 HTTPS。所有 HTTP 重定向都拒绝，即使同源，也必须由用户明确配置最终地址。
+当前规范周期：1m/3m/5m/10m/15m/30m/1h/4h/1d/1w/1mo/3mo/6mo/1y。界面对应 1m/3m/5m/10m/15m/30m/1H/4H/1D/1W/1M/3M/6M/12M，大小写有意义；API 兼容这些显示别名。最多 24 个来源，每源最多 32 条映射；单次最多 1000 柱，来源可配置更低上限；超时 1000–30000 毫秒，响应最多 4 MB。HTTP 仅允许显式启用的本机/私有局域网地址（包括 .local）；远端必须 HTTPS。所有 HTTP 重定向都拒绝，即使同源，也必须由用户明确配置最终地址。
 
 `new:sol` 保存后转换为类似 `custom_abcd…1234_sol` 的稳定 assetId。后续编辑须保留返回的完整 assetId。新资产元数据包括 id/symbol/name/market/exchange/color/decimals/currency；既有资产的身份不由第三方配置覆盖。
 
@@ -79,7 +79,7 @@ quote/delay/metadata 可选。quote 无有效时间时，降级为最后真实�
 
 ### Binance 原生数组预设
 
-format=`binance-klines-v1`，baseURL=`https://data-api.binance.vision`，path=`/api/v3/klines`，timeframe 查询名为 interval。接口的毫秒开闭时间转换为秒，并检查每根开闭时间差确实符合所请求周期；不允许把 5m 错标为 1h。此格式的周期名称不得另行改映射。quote 使用最后真实柱价格及柱开盘时间，未假称逐笔报价。只有配置确实指向 Binance 官方 market-data 主机时，预设才提供其 UTC/24x7/交易量语义；其他兼容数组服务保留未知 metadata。参见 [Binance 官方市场数据接口](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints)。
+format=`binance-klines-v1`，baseURL=`https://data-api.binance.vision`，path=`/api/v3/klines`，timeframe 查询名为 interval。接口的毫秒开闭时间转换为秒，并检查每根开闭时间差确实符合所请求周期；不允许把 5m 错标为 1h。此格式只提供 Binance 原生周期；1mo 自动映射上游大写 1M，按实际日历月份长度检查。其他周期不得错映射。quote 使用最后真实柱价格及柱开盘时间，未假称逐笔报价。只有配置确实指向 Binance 官方 market-data 主机时，预设才提供其 UTC/24x7/交易量语义；其他兼容数组服务保留未知 metadata。参见 [Binance 官方市场数据接口](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints)。
 
 ## 状态、存储与错误
 
@@ -104,3 +104,35 @@ format=`binance-klines-v1`，baseURL=`https://data-api.binance.vision`，path=`/
 4. 自动测试 `node --test tests/custom-sources.test.mjs tests/market-data.test.mjs`：23 项通过，其中 custom 10 项，覆盖本机 HTTP、源 schema、范围过滤、原生数组实际周期校验、错误和重定向不泄露密钥、取消、加密持久化/重载、目标变更、验证竞态、新资产动态目录与实际 gateway 路径。
 
 需要额外配置的供应商、账户权限、配额和数据语义只能由实际接入后验证。接通 JSON 行情不等于获得完整逐笔/订单簿数据或交易权限。
+
+
+## 远程品种搜索
+
+0.9.0 支持 Web 与桌面端远程搜索。进入「工作台设置 → 数据源」，展开「远程品种搜索 API」。保存并真实验证会分别检查行情和搜索，显示匹配数量及前 5 个结果；搜索字段错误不会把已验证行情误标为失效，但远程搜索须验证成功才能进入搜索下拉。
+
+- GET 搜索主机可留空继承行情主机，路径独立配置。`query` 模式发送关键词和可选数量参数，另可配置固定参数；`catalog` 模式远程获取目录，在服务端按名称、代码和近似拼写匹配。
+- `resultsPath` 是结果数组的点分路径，根数组留空。`fields` 将代码、名称、交易所、类别、报价货币、基础资产映射到每项的字段，支持嵌套对象和数组索引；代码为必填，其他字段可使用默认值。
+- 过滤条件格式如 `{"status":["TRADING"],"isSpotTradingAllowed":[true]}`，各字段同时满足。固定参数和过滤条件不执行脚本。
+- 搜索认证默认不发送密钥；选择继承行情认证时只允许同一主机。HTTPS、私有 HTTP 明确选择和拒绝重定向规则与行情一致。
+- 远程结果的代码直接传给同一来源的行情接口，不用逐一添加资产映射。至少保留一条手工映射作为行情验证样本。点击主图/叠加候选仍先验证真实 K 线。
+- `csym_…` 身份包含来源 ID 和精确代码，采用小写 Base32，兼容图表引擎的代码大小写归一化；原始代码保持大小写。长度最多 65 个 UTF-8 字节；刷新/重启可以解码，删掉或停用来源后不偷偷换源。跨设备仍需该来源配置，不会同步认证密钥。
+- 单个 JSON 响应最多 4 MB，目录最多 20,000 项。目录缓存 5 分钟，关键词结果 60 秒；配置修改立即失效。界面显示最多 50 项，细化关键词可缩小范围。当前不实现分页穷举或 POST/GraphQL 搜索。
+
+公开 Binance 示例已填入完整搜索配置：
+
+```json
+{
+  "enabled": true,
+  "path": "/api/v3/exchangeInfo",
+  "mode": "catalog",
+  "auth": "none",
+  "params": {"permissions":"SPOT","showPermissionSets":false,"symbolStatus":"TRADING"},
+  "resultsPath": "symbols",
+  "fields": {"symbol":"symbol","name":"baseAsset","exchange":"","type":"","currency":"quoteAsset","baseAsset":"baseAsset"},
+  "defaults": {"exchange":"Binance","type":"crypto","currency":"","decimals":6},
+  "filters": {"status":["TRADING"],"isSpotTradingAllowed":[true]},
+  "testQuery": "SOL"
+}
+```
+
+将此对象作为已有配置的 `search` 字段，使用相同的保存和 `/test` API。搜索请求走 `GET /api/market/search?q=SOL&source=custom_…`。接口字段依据 [Binance 官方 exchangeInfo 文档](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/general)，并在本地真实验证。

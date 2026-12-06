@@ -373,7 +373,7 @@ test('app rebuild captures stable persistence keys and preserves native state / 
   }
   const state = { workspace: 'global', active: 0, layout: 1, sync: false, global: [{ assetId: 'spx', timeframe: '1h', source: 'tradingview', comparisons: [], showMA: false }], compare: [{ assetId: 'gold', timeframe: '1h', comparisons: [], showMA: false }], drawings: {}, nativeStates: {} };
   const snapshot = { bars: [], source: { id: 'tradingview', volumeKind: null } };
-  const context = vm.createContext({ state, assetFromId, personalSync:null, updateCardFeed(){}, drawingScope:(asset,tf,source)=>`${asset}:${tf}:${source}`, supportedTimeframes:()=>['1h'], chartInstances: [], ChartSurface: Surface, visibleIndices: () => [0], configs: () => state[state.workspace], drawingKey: index => `${state.workspace}:${index}:${state[state.workspace][index].assetId}:1h`, $: node, cardMarkup: () => '', assetById: id => ({ id, name: id }), getBars: () => snapshot.bars, getSnapshot: () => snapshot, loadProviderBars: (...args) => providerRequests.push(args), loadChartData: (...args) => loadedCards.push(args), installChartAlerts() {}, tool: 'cursor', magnet: false, focusIndex: null, workspaceLayout: null, dirty: () => dirtyCalls++, updateControls() {}, updateRangeControls() {}, updateNativeToolbar() {}, selectChart() {}, TOOL_CATALOG: [] });
+  const context = vm.createContext({ stableJSON: JSON.stringify, structuredClone, scheduleSyncLiveStream() {}, state, assetFromId, personalSync:null, updateCardFeed(){}, drawingScope:(asset,tf,source)=>`${asset}:${tf}:${source}`, supportedTimeframes:()=>['1h'], chartInstances: [], ChartSurface: Surface, visibleIndices: () => [0], configs: () => state[state.workspace], drawingKey: index => `${state.workspace}:${index}:${state[state.workspace][index].assetId}:1h`, $: node, cardMarkup: () => '', assetById: id => ({ id, name: id }), getBars: () => snapshot.bars, getSnapshot: () => snapshot, loadProviderBars: (...args) => providerRequests.push(args), loadChartData: (...args) => loadedCards.push(args), installChartAlerts() {}, tool: 'cursor', magnet: false, focusIndex: null, workspaceLayout: null, dirty: () => dirtyCalls++, updateControls() {}, updateRangeControls() {}, updateNativeToolbar() {}, selectChart() {}, TOOL_CATALOG: [] });
   const render = vm.runInContext(`${comparisonHelpers}\n(${functionSource})`, context);
   render();
   assert.deepEqual(created[0].visibleCalls, ['all']);
@@ -404,4 +404,13 @@ test('app rebuild captures stable persistence keys and preserves native state / 
   assert.equal(restored.options.nativeState.workspace.charts[0].indicators.natives[0].inputs.length, 9);
   assert.equal(restored.visibleCalls.length, 0, 'saved viewport must survive reconstruction');
   assert.equal(restored.drawingRestores.length, 0, 'complete native state owns drawing restoration');
+});
+
+test('incremental refresh only pushes a compatible tail; corrected history reloads with viewport',async()=>{
+ const {surface,bars}=make();await surface.ready();let reloads=0,pushed=[];
+ const original=surface.chart.setMarket;surface.chart.setMarket=async args=>{reloads++;return original(args);};surface.chart.orchestrator={applyBar:b=>pushed.push(b)};
+ const view={barSpacing:4,rightOffset:120,lastTime:bars.at(-1).time*1000};surface.captureViewport=()=>({...view});let restored;surface.restoreViewport=v=>{restored=v;};
+ const tail=bars.map(b=>({...b}));tail.at(-1).close+=1;surface.update({bars:tail});await surface.ready();assert.equal(reloads,0);assert.equal(pushed.length,1);
+ const corrected=tail.map(b=>({...b}));corrected[2].close+=1;surface.update({bars:corrected});await surface.ready();assert.equal(reloads,1);assert.deepEqual(restored,view);assert.equal(surface.chart.dataBars[2].close,corrected[2].close);
+ surface.destroy();
 });

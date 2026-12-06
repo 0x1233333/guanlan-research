@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {IDBFactory} from 'fake-indexeddb';
@@ -45,7 +45,7 @@ test('a stale open editor still conflicts even after background pull',async t=>{
 });
 test('drawings merge per object and scope; unseen remote additions are not deleted',async t=>{
   const f=await fixture(t),a=await f.client(),b=await f.client();await f.connect(a);await f.connect(b);const scope=drawingScope('btc','1h','binance'),d1={id:'draw-1',type:'trendline',anchors:[{time:1780000000000,price:10},{time:1780003600000,price:20}]},d2={...d1,id:'draw-2',type:'arc'};
-  await a.setDrawings(scope,{drawings:[d1]});await a.sync();await b.sync();const before=b.drawings(scope),baseRevs=b.revisions(scope);await a.setDrawings(scope,{drawings:[d1,d2]});await a.sync();await b.sync();await b.setDrawings(scope,{drawings:[{...d1,style:{color:'#ff0000'}}]},{previous:before,baseRevs});await b.sync();await a.sync();assert.equal(a.drawings(scope).drawings.length,2);assert.equal(a.drawings(drawingScope('btc','4h','binance')).drawings.length,0);assert.deepEqual(a.drawings(scope).drawings.find(d=>d.id==='draw-1').anchors,d1.anchors);
+  await a.setDrawings(scope,{drawings:[d1]});await a.sync();await b.sync();const before=b.drawings(scope),baseRevs=b.revisions(scope);await a.setDrawings(scope,{drawings:[d1,d2]});await a.sync();await b.sync();await b.setDrawings(scope,{drawings:[{...d1,style:{color:'#ff0000'}}]},{previous:before,baseRevs});await b.sync();await a.sync();assert.equal(a.drawings(scope).drawings.length,2);assert.equal(a.drawings(drawingScope('btc','4h','binance')).drawings.length,2);assert.deepEqual(a.drawings(scope).drawings.find(d=>d.id==='draw-1').anchors,d1.anchors);
 });
 test('migration deduplicates same drawings across panel layouts without losing conflicting copies',async t=>{
   const f=await fixture(t),c=await f.client(),d={id:'line-one',type:'arc',anchors:[{time:1,price:3}]};await c.migrate({notes:[{title:'old',body:'old'}],drawings:{'global:0:btc:1h:auto':{drawings:[d]},'compare:0:btc:1h:auto':{drawings:[d]},'global:2:btc:1h:auto':{drawings:[{...d,anchors:[{time:1,price:7}]}]}}});assert.equal(c.list('drawing').length,2);assert.equal(c.list('note').length,1);await c.migrate({notes:[note('duplicate')]});assert.equal(c.list('note').length,1);
@@ -68,3 +68,41 @@ test('conflict resolution rejects a changed server revision without overwriting 
 });
 test('disconnect and reconnect to same server keeps base revisions and avoids false conflicts',async t=>{const f=await fixture(t),a=await f.client();await f.connect(a);await a.putNote(note('before'));await a.sync();await a.disconnect();await a.putNote(note('while disconnected'));await f.connect(a);assert.equal(a.conflicts.size,0);assert.equal(a.list('note')[0].body,'while disconnected');assert.equal(a.status().pending,0);});
 test('conflicting drawing copies have independent IDs and preserve images / styles',async t=>{const f=await fixture(t),a=await f.client(),b=await f.client();await f.connect(a);await f.connect(b);const scope=drawingScope('btc','1h'),d={id:'image-one',type:'image',anchors:[],props:{src:'data:image/png;base64,dGVzdA=='},style:{lineColor:'#00ff00'}};await a.setDrawings(scope,{drawings:[d]});await a.sync();await b.sync();await a.setDrawings(scope,{drawings:[{...d,visible:false}]});await b.setDrawings(scope,{drawings:[{...d,locked:true}]});await a.sync();await b.sync();await b.resolve([...b.conflicts.keys()][0],'both');await a.sync();const values=a.drawings(scope).drawings;assert.equal(values.length,2);assert.equal(new Set(values.map(d=>d.id)).size,2);assert.ok(values.every(v=>v.props.src===d.props.src&&v.style.lineColor==='#00ff00'));});
+
+test('old period records remain shared without copying; deletion survives reload and two-device sync',async t=>{
+ const f=await fixture(t),factory=new IDBFactory(),a=await f.client(factory),b=await f.client();await f.connect(a);await f.connect(b);
+ const old='btc:1h:binance',scope=drawingScope('btc','1d','binance'),d={id:'legacy-line',type:'trendline',anchors:[{time:1780000000000,price:5}]};
+ await a.set(drawingEntity(old,d));await a.sync();await b.sync();assert.equal(b.drawings(scope).drawings.length,1);
+ const before=b.drawings(scope);await b.setDrawings(scope,{drawings:[]},{previous:before});await b.sync();await a.sync();assert.equal(a.drawings(scope).drawings.length,0);assert.equal(a.entities.get(drawingEntity(old,d).id).deleted,true);
+ await a.close();const reopened=await f.client(factory);assert.equal(reopened.drawings(scope).drawings.length,0);await reopened.migrate({drawings:{'global:0:btc:1h:binance':{drawings:[d]}}});
+ // New-format users have already migrated legacy localStorage. A repeated migration
+ // must not overwrite a synced tombstone even for older installations.
+ assert.equal(reopened.drawings(scope).drawings.length,0);
+});
+test('conflicting legacy period drawing IDs keep both variants and stable aliases after deletion',async t=>{
+ const f=await fixture(t),a=await f.client(),d={id:'same-id',type:'arc',anchors:[{time:10,price:1}]};await a.set(drawingEntity('btc:1h:auto',d));await a.set(drawingEntity('btc:1d:auto',{...d,anchors:[{time:10,price:2}]}));const scope=drawingScope('btc','1w'),doc=a.drawings(scope);assert.equal(doc.drawings.length,2);assert.notEqual(doc.drawings[0].id,doc.drawings[1].id);
+ await a.setDrawings(scope,{drawings:[doc.drawings[1]]},{previous:doc});assert.deepEqual(a.drawings(scope).drawings,[doc.drawings[1]]);
+});
+test('unsupported watchlist upload does not block drawings/notes on an older server',async t=>{
+ const f=await fixture(t),a=await f.client();await f.connect(a);a.meta.supportedKinds=['drawing','note'];let sent=[];
+ const request=a.request.bind(a);a.request=async(p,b,...rest)=>{if(p==='exchange')sent.push(...b.operations);const result=await request(p,b,...rest);delete result.supportedKinds;return result;};
+ await a.set({id:'watchlist:state',kind:'watchlist',scope:'watchlist',value:{updatedAt:1,groups:['A']},deleted:false});await a.putNote(note('kept moving'));await a.sync();assert.equal(a.error,'');assert.equal(a.outbox.size,1);assert.equal(sent.some(o=>o.kind==='watchlist'),false);assert.equal(sent.some(o=>o.kind==='note'),true);
+});
+test('watchlist conflict preserves both payloads until a deliberate resolution',async t=>{
+ const f=await fixture(t),a=await f.client(),b=await f.client();await f.connect(a);await f.connect(b);const e=value=>({id:'watchlist:state',kind:'watchlist',scope:'watchlist',deleted:false,value});await a.set(e({groups:['base']}));await a.sync();await b.sync();await a.set(e({groups:['A']}));await b.set(e({groups:['B']}));await a.sync();await b.sync();assert.equal(b.conflicts.size,1);assert.deepEqual([...b.conflicts.values()][0].local.value.groups,['B']);await b.resolve([...b.conflicts.keys()][0],'local');await a.sync();assert.deepEqual(a.list('watchlist')[0].groups,['B']);
+});
+
+test('local pairing can use an explicit target file; app CORS still requires a bearer',async t=>{
+ const directory=await mkdtemp(path.join(os.tmpdir(),'guanlan-pair-')),pairingFile=path.join(directory,'target.json'),token='test-token-for-personal-server-123456';await writeFile(pairingFile,JSON.stringify({url:'https://personal.example',token}));
+ const service=await createSyncService({directory,allowLocalPairing:true,pairingFile}),server=http.createServer((req,res)=>void service.handle(req,res,new URL(req.url,'http://localhost')));await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));service.close();await rm(directory,{recursive:true,force:true});});const url=`http://127.0.0.1:${server.address().port}`;
+ const pair=await fetch(url+'/api/sync/pairing',{method:'POST',headers:{'Content-Type':'application/json',Origin:url},body:'{}'});assert.equal(pair.status,200);assert.deepEqual(await pair.json(),{ok:true,url:'https://personal.example',token});
+ const cross=await fetch(url+'/api/sync/pairing',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://other.example'},body:'{}'});assert.equal(cross.status,403);
+ const forbidden=await fetch(url+'/api/sync/status',{headers:{Origin:'guanlan://app'}});assert.equal(forbidden.status,401);assert.equal(forbidden.headers.get('Access-Control-Allow-Origin'),'guanlan://app');
+ await writeFile(pairingFile,JSON.stringify({url:'https://user:password@personal.example',token}));assert.equal((await fetch(url+'/api/sync/pairing',{method:'POST',headers:{'Content-Type':'application/json',Origin:url},body:'{}'})).status,500);
+});
+
+test('legacy drawing aliases preserve alert and AI parent references without rewriting stored IDs',async t=>{
+ const f=await fixture(t),c=await f.client(),scope=drawingScope('btc','1h','auto');for(const period of ['1h','1d']){await c.set(drawingEntity(`btc:${period}:auto`,{id:'same',type:'pricealert',props:{alertDrawingId:'same',aiResearch:{drawingId:'same'}}}));await c.set(drawingEntity(`btc:${period}:auto`,{id:'event-'+period,type:'ainews',props:{event:{drawingId:'same'}}}));}
+ const before=c.drawings(scope),alert=before.drawings.find(d=>d.id.endsWith('btc%3A1h%3Aauto')),event=before.drawings.find(d=>d.id==='event-1h');assert.equal(alert.props.alertDrawingId,alert.id);assert.equal(event.props.event.drawingId,alert.id);
+ alert.props.status='changed';await c.setDrawings(scope,before);const raw=c.entities.get(drawingEntity('btc:1h:auto',{id:'same'}).id);assert.equal(raw.value.id,'same');assert.equal(raw.value.props.alertDrawingId,'same');assert.equal(raw.value.props.aiResearch.drawingId,'same');
+});

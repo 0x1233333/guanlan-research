@@ -8,7 +8,7 @@ import {AIError,createAIService,parseCodexResult,parseAntigravityResult,runAIPro
 
 const codexOutput=text=>[JSON.stringify({type:'item.completed',item:{type:'agent_message',text}}),JSON.stringify({type:'turn.completed',usage:{input_tokens:3,output_tokens:2}})].join('\n');
 const agyOutput=text=>JSON.stringify({event:'result',result:{status:'SUCCESS',response:text,usage:{input_tokens:3,output_tokens:2},denied_actions:[]}});
-async function fixture(t,options={}){const dir=await mkdtemp(path.join(os.tmpdir(),'guanlan-ai-test-'));const storagePath=path.join(dir,'private','settings.json');const service=createAIService({storagePath,resolveCommand:async provider=>`/test/${provider}`,runProcess:async()=>({code:0,stdout:codexOutput('test response'),stderr:''}),...options});t.after(async()=>{await service.close();await rm(dir,{recursive:true,force:true});});return {service,storagePath};}
+async function fixture(t,options={}){const dir=await mkdtemp(path.join(os.tmpdir(),'guanlan-ai-test-'));const storagePath=path.join(dir,'private','settings.json');const service=createAIService({storagePath,enableAntigravityWeb:async()=>{},resolveCommand:async provider=>`/test/${provider}`,runProcess:async()=>({code:0,stdout:codexOutput('test response'),stderr:''}),...options});t.after(async()=>{await service.close();await rm(dir,{recursive:true,force:true});});return {service,storagePath};}
 async function http(service,{method='GET',pathname='/api/ai/settings',body,headers={}}={}){const req=Readable.from(body===undefined?[]:[typeof body==='string'?body:JSON.stringify(body)]);req.method=method;req.headers={host:'127.0.0.1:4173',...(body!==undefined?{'content-type':'application/json'}:{}),...headers};let response='';const res={writeHead(status,headers){this.status=status;this.headers=headers;},end(value){response=value;}};const handled=await service.handle(req,res,new URL(pathname,'http://127.0.0.1:4173'));return {handled,status:res.status,headers:res.headers,body:response?JSON.parse(response):null};}
 
 test('API secrets are write-only, owner-readable on disk, retained on blank edits and explicitly removable',async t=>{
@@ -32,6 +32,7 @@ test('serialized concurrent settings edits preserve both updates and reject unsa
 test('Codex parsing requires a completed turn and excludes tool outputs from the answer',()=>{
   const raw=JSON.stringify({type:'item.completed',item:{type:'command_execution',aggregated_output:'private tool output'}})+'\n'+codexOutput('real answer');
   assert.equal(parseCodexResult(raw).text,'real answer');
+  const preface=JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'I will search the news'}})+'\n'+codexOutput('{"summary":"Final JSON","events":[]}');assert.equal(parseCodexResult(preface,0,{finalOnly:true}).text,'{"summary":"Final JSON","events":[]}');
   assert.throws(()=>parseCodexResult(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'partial'}})),e=>e.code==='INCOMPLETE_RESPONSE');
   assert.throws(()=>parseCodexResult(codexOutput('partial')+'\n'+JSON.stringify({type:'turn.failed'})),e=>e.code==='CLI_REQUEST_FAILED');
 });

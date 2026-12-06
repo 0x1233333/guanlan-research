@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 
+import {patchVelaSource} from './build/vela-patches.mjs';
+import {serviceWorkerSource} from './build/service-worker.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const source = path.join(root, 'prototype');
 const vela = path.join(root, 'node_modules/@luxalgo/vela');
@@ -17,7 +19,7 @@ import {registerRangeAI,RANGE_AI_CATALOG} from './prototype/vela-range-ai.js';
 import {registerAlertTool,ALERT_TOOL_CATALOG} from './prototype/vela-alert-tool.js';
 globalThis.Vela={...core,...plugin,...workspace}; registerExtraDrawingTools();registerContentTools();registerAnalysisTools();registerAlertTool();registerRangeAI();
 globalThis.VelaExtras={catalog:[...EXTRA_TOOL_CATALOG,...CONTENT_TOOL_CATALOG,...ANALYSIS_TOOL_CATALOG,...ALERT_TOOL_CATALOG,...RANGE_AI_CATALOG],remaining:[]};
-globalThis.VelaContent={installContentTools};globalThis.VelaAnalysis={installAnalysisData};`,resolveDir:root,loader:'js'},bundle:true,minify:true,format:'iife',target:'es2022',outfile:path.join(source,'vendor/vela.global.min.js'),legalComments:'inline'});
+globalThis.VelaContent={installContentTools};globalThis.VelaAnalysis={installAnalysisData};`,resolveDir:root,loader:'js'},plugins:[{name:'vela-interaction-fixes',setup(b){b.onLoad({filter:/chunk-TE7NAILP\.js$/},async a=>({contents:patchVelaSource(await readFile(a.path,'utf8')),loader:'js'}));}}],bundle:true,minify:true,format:'iife',target:'es2022',outfile:path.join(source,'vendor/vela.global.min.js'),legalComments:'inline'});
 const locale = await readFile(path.join(vela,'dist/locales/zh-Hans.js'),'utf8');
 await writeFile(path.join(source,'vendor/vela-zh-cn.js'),`(() => {\n${locale.replace(/export \{ zh_Hans_default2 as default \};/, 'globalThis.Vela.registerLocale(zhHans);')}\n})();`);
 const catalog = JSON.parse(await readFile(path.join(root,'docs/dmcharts-drawing-catalog.json'),'utf8'));
@@ -32,13 +34,8 @@ html=html.replace('</body>',()=>`<!-- Bundled third-party license and attributio
 const output=path.join(root,'观澜工作台原型.html');await writeFile(output,html);console.log(`已生成：${output}`);
 
 const offlineFiles=[];
-async function collect(directory,prefix=''){for(const item of await readdir(directory,{withFileTypes:true})){const rel=`${prefix}${item.name}`;if(item.isDirectory())await collect(path.join(directory,item.name),`${rel}/`);else if(/\.(js|css|html|svg)$/.test(item.name)&&item.name!=='sw.js'&&!item.name.startsWith('web-login.'))offlineFiles.push(rel);}}
+async function collect(directory,prefix=''){for(const item of await readdir(directory,{withFileTypes:true})){const rel=`${prefix}${item.name}`;if(item.isDirectory())await collect(path.join(directory,item.name),`${rel}/`);else if(/\.(js|css|html|svg|png|webmanifest)$/.test(item.name)&&item.name!=='sw.js'&&!item.name.startsWith('web-login.'))offlineFiles.push(rel);}}
 await collect(source);
 const hash=createHash('sha256');for(const file of offlineFiles.sort())hash.update(await readFile(path.join(source,file)));
 const cacheName=`guanlan-app-${hash.digest('hex').slice(0,16)}`;
-await writeFile(path.join(source,'sw.js'),`const CACHE=${JSON.stringify(cacheName)},FILES=${JSON.stringify(offlineFiles.map(f=>'./'+f))};
-self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES))));
-self.addEventListener('message',event=>{if(event.data?.type==='ACTIVATE')self.skipWaiting();});
-self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('guanlan-app-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
-self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(event.request.method!=='GET'||url.origin!==self.location.origin||url.pathname.includes('/api/')||url.pathname==='/login'||url.pathname.startsWith('/web-login.'))return;event.respondWith(caches.open(CACHE).then(async cache=>{const navigate=event.request.mode==='navigate',key=navigate?'./index.html':event.request;const saved=await cache.match(key);if(navigate){try{return await fetch(event.request);}catch{if(saved)return saved;throw Error('Offline page unavailable');}}return saved||fetch(event.request);}));});
-`);
+await writeFile(path.join(source,'sw.js'),serviceWorkerSource(cacheName,offlineFiles.map(f=>'./'+f)));

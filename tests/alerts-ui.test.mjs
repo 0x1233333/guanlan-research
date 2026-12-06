@@ -10,7 +10,7 @@ class AlertElement extends EventTarget { constructor(){super();this.isConnected=
 function uiHarness(initial=[]){
   const elements=new Map([['#alert-count',new AlertElement()],['#utility-dialog',new AlertElement()]]),calls=[],toasts=[],timers=new Map();
   let nextTimer=0,html='',opens=0,records=copy(initial),failure=false;
-  const context={Event,Date,Map,Set,Promise,queueMicrotask,chartInstances:[],
+  const context={personalSync:null,document:{body:{dataset:{}}},Event,Date,Map,Set,Promise,queueMicrotask,chartInstances:[],
     setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},
     $:selector=>elements.get(selector),$$:()=>[],assetById:id=>({id,name:id}),formatPrice:(_id,price)=>String(price),formatTime:value=>String(value),escapeHTML:value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;'),toast:message=>toasts.push(message),
     openUtility(_title,_subtitle,value){html=value;opens++;for(const [key,element]of elements)if(!['#alert-count','#utility-dialog'].includes(key)){element.isConnected=false;elements.delete(key);}for(const match of value.matchAll(/<(?:input|select|button|p)\b[^>]*\bid="([^"]+)"[^>]*>/g)){const node=new AlertElement();node.value=/\bvalue="([^"]*)"/.exec(match[0])?.[1]||(/condition/.test(match[1])?'cross':'');elements.set('#'+match[1],node);}},

@@ -1,8 +1,10 @@
 import {publicAsset} from '../prototype/market-symbols.js';
 import {SEARCH_CATEGORIES,symbolMatchScore} from '../prototype/symbol-matching.js';
 import {fetchJSON,MarketError} from './common.mjs';
+import {customSources} from './custom-sources.mjs';
 
-const names={tradingview:'TradingView',binance:'Binance',yahoo:'Yahoo Finance'};
+import {sourceHealth,sourcePenalty} from './health.mjs';
+const names={tradingview:'TradingView',binance:'Binance',yahoo:'Yahoo Finance',eastmoney:'东方财富'};
 const plain=value=>String(value??'').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'"').trim().slice(0,160);
 const types={stock:'stock',dr:'stock',equity:'stock',index:'index',fund:'fund',etf:'fund',mutualfund:'fund',futures:'futures',future:'futures',commodity:'futures',cfd:'futures',forex:'forex',currency:'forex',crypto:'crypto',spot:'crypto',cryptocurrency:'crypto'};
 function candidate(provider,symbol,row={}){
@@ -30,7 +32,7 @@ export function parseYahooSearch(body){
   return {results:body.quotes.slice(0,100).filter(row=>row.isYahooFinance===true).map(row=>candidate('yahoo',row.symbol,{name:row.longname||row.shortname,exchange:row.exchDisp||row.exchange,type:row.quoteType})).filter(Boolean),upstreamMore:false};
 }
 
-export function createSymbolSearchService({request=fetchJSON,now=Date.now}={}){
+export function createSymbolSearchService({request=fetchJSON,now=Date.now,custom=customSources}={}){
   const cache=new Map(),pending=new Map();let binanceIndex=null,binancePending=null,active=0;
   const queue=[];
   async function bounded(fn){
@@ -57,6 +59,10 @@ export function createSymbolSearchService({request=fetchJSON,now=Date.now}={}){
         const split=/^([A-Za-z0-9_]{1,24}):(.+)$/.exec(query);
         const params=new URLSearchParams({text:split?split[2]:query,exchange:split?split[1].toUpperCase():'',hl:'0',lang:'zh',search_type:'undefined',domain:'production',sort_by_country:'US'});
         value=parseTradingViewSearch(await request(`https://symbol-search.tradingview.com/symbol_search/v3/?${params}`,{timeout:8000,headers:{'User-Agent':'Mozilla/5.0',Accept:'application/json',Origin:'https://www.tradingview.com',Referer:'https://www.tradingview.com/'}}));
+      }else if(provider==='eastmoney'){
+        const body=await request(`https://searchapi.eastmoney.com/api/suggest/get?${new URLSearchParams({input:query,type:'14',token:'D43BF722C8E33BDC906FB84D85E326E8'})}`,{timeout:8000});
+        if(!Array.isArray(body.QuotationCodeTable?.Data))throw new MarketError('SEARCH_FORMAT','东方财富搜索响应格式无效');
+        value={results:body.QuotationCodeTable.Data.map(r=>candidate('eastmoney',r.QuoteID,{name:r.Name,exchange:r.MktNum==='1'?'SSE':'SZSE',type:r.SecurityTypeName==='指数'?'index':'stock',currency:'CNY'})).filter(Boolean),upstreamMore:false};
       }else if(provider==='yahoo'){
         value=parseYahooSearch(await request(`https://query1.finance.yahoo.com/v1/finance/search?${new URLSearchParams({q:query,quotesCount:'50',newsCount:'0',enableFuzzyQuery:'true'})}`,{timeout:8000}));
       }else{const index=await binance();value={results:index.results.filter(r=>Number.isFinite(symbolMatchScore(r.asset,query))),upstreamMore:false,fetchedAt:index.fetchedAt};}
@@ -67,13 +73,17 @@ export function createSymbolSearchService({request=fetchJSON,now=Date.now}={}){
   async function search({query='',source='all',category='all',limit=50}={}){
     if(typeof query!=='string'||query.length>80||/[\u0000-\u001f\u007f]/.test(query))throw new MarketError('INVALID_SEARCH','搜索内容须为 1–80 个字符',400);
     query=query.normalize('NFKC').trim();limit=Number(limit);
-    if(!query||!['all',...Object.keys(names)].includes(source)||!Object.hasOwn(SEARCH_CATEGORIES,category)||!Number.isInteger(limit)||limit<1||limit>100)throw new MarketError('INVALID_SEARCH','搜索内容、来源、类别或数量无效',400);
-    const providers=source==='all'?Object.keys(names):[source];
-    const values=await Promise.all(providers.map(async provider=>{try{return {provider,state:'ok',...await providerSearch(provider,query)};}catch(error){return {provider,state:'error',results:[],error:{code:error.code||'SEARCH_ERROR',message:error.message||'数据源搜索失败'}};}}));
+    let configured=[],catalogError=null;
+    if(source==='all'||/^custom_/.test(source))try{configured=(await custom.enabled()).filter(s=>s.search?.enabled&&s.lastCheck?.search?.ok);}catch(e){if(source!=='all')throw e;catalogError={code:'CUSTOM_STORAGE',message:'第三方来源配置无法读取；内置搜索仍可用'};}
+    const sourceNames={...names,...Object.fromEntries(configured.map(s=>[s.id,s.name]))};
+    if(!query||!['all',...Object.keys(sourceNames)].includes(source)||!Object.hasOwn(SEARCH_CATEGORIES,category)||!Number.isInteger(limit)||limit<1||limit>100)throw new MarketError('INVALID_SEARCH','搜索内容、来源、类别或数量无效',400);
+    const providers=source==='all'?Object.keys(sourceNames):[source];
+    const values=await Promise.all(providers.map(async provider=>{try{return {provider,state:'ok',...await (Object.hasOwn(names,provider)?providerSearch(provider,query):bounded(()=>custom.search(provider,{query})))};}catch(error){return {provider,state:'error',results:[],error:{code:error.code||'SEARCH_ERROR',message:error.message||'数据源搜索失败'}};}}));
+    if(catalogError){sourceNames.custom='第三方来源';values.push({provider:'custom',state:'error',results:[],error:catalogError});}
     const results=[...new Map(values.flatMap(v=>v.results).filter(r=>category==='all'||r.asset.type===category).map(r=>[r.asset.id,r])).values()];
     const sourceOrder=new Map(values.flatMap(v=>v.results.map((r,index)=>[r.asset.id,index])));
-    results.sort((a,b)=>{const sa=symbolMatchScore(a.asset,query),sb=symbolMatchScore(b.asset,query);return (Number.isFinite(sa)?sa:80)-(Number.isFinite(sb)?sb:80)||Number(b.primary)-Number(a.primary)||sourceOrder.get(a.asset.id)-sourceOrder.get(b.asset.id);});
-    return {ok:true,query,results:results.slice(0,limit),limited:results.length>limit||values.some(v=>v.upstreamMore),partial:values.some(v=>v.state==='error'),sources:values.map(v=>({id:v.provider,name:names[v.provider],state:v.state,count:v.results.length,...(v.error?{error:v.error}:{fetchedAt:Math.floor(v.fetchedAt/1000)})}))};
+    results.sort((a,b)=>{const sa=symbolMatchScore(a.asset,query),sb=symbolMatchScore(b.asset,query);return sourcePenalty(a.provider)-sourcePenalty(b.provider)||(Number.isFinite(sa)?sa:80)-(Number.isFinite(sb)?sb:80)||((/^(BINANCE|NASDAQ|NYSE|AMEX|SSE|SZSE|HKEX)$/i.test(b.asset.exchange)?1:0)-(/^(BINANCE|NASDAQ|NYSE|AMEX|SSE|SZSE|HKEX)$/i.test(a.asset.exchange)?1:0))||Number(b.primary)-Number(a.primary)||sourceOrder.get(a.asset.id)-sourceOrder.get(b.asset.id);});
+    return {ok:true,query,results:results.slice(0,limit).map(r=>({...r,availability:sourceHealth(r.provider)})),limited:results.length>limit||values.some(v=>v.upstreamMore),partial:values.some(v=>v.state==='error'),sources:values.map(v=>({id:v.provider,name:sourceNames[v.provider],state:v.state,availability:sourceHealth(v.provider),count:v.results.length,...(v.error?{error:v.error}:{fetchedAt:Math.floor(v.fetchedAt/1000)})}))};
   }
   return {search};
 }

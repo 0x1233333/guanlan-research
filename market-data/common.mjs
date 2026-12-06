@@ -38,3 +38,8 @@ export function quoteFromBars(bars) {
   const last = bars.at(-1);
   return { price: last.close, change: null, changePercent: null, time: last.time, timeMeaning: 'bar_open', basis: '最后一根真实 K 线收盘价；时间为该柱开盘，非逐笔报价时间' };
 }
+
+// Calendar aggregation preserves observed timestamps. First/last years may be partial.
+export function aggregateYearlyBars(bars,offsetHours=0){
+ const groups=new Map();for(const b of bars){const year=new Date((b.time+offsetHours*3600)*1000).getUTCFullYear();let g=groups.get(year);if(!g){g={...b};groups.set(year,g);}else{g.high=Math.max(g.high,b.high);g.low=Math.min(g.low,b.low);g.close=b.close;g.volume=g.volume===null||b.volume===null?null:g.volume+b.volume;}}return [...groups.values()];
+}

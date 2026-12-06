@@ -1,8 +1,13 @@
+import {updateWatchDetailCard} from './watch-detail.js';
+import {TIMEFRAMES as TIMEFRAME_IDS,TIMEFRAME_SECONDS,timeframeLabel as tfLabel,timeframeFromVela,sourceTimeframes,unsupportedTimeframeMessage} from './timeframes.js';
+import {mountTimeframePicker} from './timeframe-picker.js';
+import {acceptProxy,proxyAccepted} from './refresh-policy.js';
 import {publicAsset,assetFromId} from './market-symbols.js';
 import {ensureAsset,loadOlderBars,rememberSearchAsset} from './data.js';
 import {mountSymbolSearch} from './symbol-search.js';
+import {rangeAnnotationUpdates,validNewsURL} from './news-annotations.js';
 import {rangeResearchContext} from './range-research.js';
-import { ASSETS, restoreMarketCache, MARKET_SOURCES, refreshMarketCatalog, applyMarketCatalog, invalidateMarketData, getBars, getSnapshot, fetchBars, formatPrice, formatTime } from './data.js';
+import { ASSETS, restoreMarketCache, MARKET_SOURCES, refreshMarketCatalog, applyMarketCatalog, invalidateMarketData, getBars, getSnapshot, fetchBars, removeSavedAsset, getSavedAssets, applySyncedSavedAssets, applyLiveQuote, formatPrice, formatTime } from './data.js';
 import { ChartSurface } from './vela-adapter.js';
 import { TOOL_CATALOG as CORE_CATALOG } from './tool-catalog.js';
 import { WorkspaceLayout } from './layout.js';
@@ -14,7 +19,7 @@ import { mountTVAccount, getTVAccountStatus } from './tv-account.js';
 import { ThemeController, mountThemeSettings } from './theme.js';
 
 import { PersonalSync } from './personal-sync.js';
-import { drawingScope, stableJSON } from './sync-protocol.js';
+import { drawingScope, drawingEntity, stableJSON } from './sync-protocol.js';
 import { mountSyncSettings } from './sync-settings.js';
 import { readWebSession, mountWebSession } from './web-session.js';
 
@@ -66,15 +71,27 @@ function hydrateIcons(scope = document) { $$('[data-icon]', scope).forEach(el =>
 const assetById = id => ensureAsset(id) || ASSETS[0];
 const sign = n => Number.isFinite(n)?`${n >= 0 ? '+' : ''}${n.toFixed(2)}%`:'—';
 const tone = n => n >= 0 ? 'positive' : 'negative';
-const assetMark = a => ({spx:'S',gold:'Au',btc:'₿',hsi:'恒',sh:'沪',oil:'O',dxy:'$',eth:'Ξ'}[a.id] || a.symbol[0]);
-const assetIcon = a => `<span class="asset-icon" style="--asset-color:${a.color}">${escapeHTML(assetMark(a))}</span>`;
+const failedLogoUrls=new Set();
+function logoQueryFor(a){
+  const tvSrc=a?.sources?.find(s=>s.id==='tradingview')?.symbol;
+  if(tvSrc)return tvSrc;
+  const sym=String(a?.symbol||'').trim();
+  if(!sym)return '';
+  if(sym.includes(':'))return sym;
+  const ex=String(a?.exchange||'').trim();
+  const genericEx=new Set(['tradingview','yahoo','binance','eastmoney','yahoo finance']);
+  return ex&&!genericEx.has(ex.toLowerCase())?`${ex}:${sym}`:sym;
+}
+document.addEventListener('load',e=>{const img=e.target;if(img?.classList?.contains('asset-icon-img')){img.classList.add('loaded');img.parentElement?.classList.add('has-logo');}},true);
+document.addEventListener('error',e=>{const img=e.target;if(img?.classList?.contains('asset-icon-img')){const u=img.getAttribute('src');if(u)failedLogoUrls.add(u);img.parentElement?.classList.remove('has-logo');img.remove();}},true);
+const assetMark=a=>{const base=({spx:'S',gold:'Au',btc:'₿',hsi:'恒',sh:'沪',oil:'O',dxy:'$',eth:'Ξ'}[a?.id]);if(base)return base;const short=String(a?.symbol||'').split(':').at(-1).replace(/[^A-Za-z0-9]/g,'');if(/[A-Za-z]/.test(short))return short.slice(0,2);return (/[\u4e00-\u9fa5]/.exec(a?.name||'')?.[0]||short.slice(0,2)||'?');};
+const assetIcon=a=>{const q=logoQueryFor(a),url=q?`/api/market/logo?symbol=${encodeURIComponent(q)}`:'';const failed=!url||failedLogoUrls.has(url);return `<span class="asset-icon" style="--asset-color:${a.color}"><span class="asset-icon-fallback">${escapeHTML(assetMark(a))}</span>${failed?'':`<img class="asset-icon-img" src="${escapeHTML(url)}" alt="" loading="lazy" decoding="async"/>`}</span>`;};
 const STORAGE_KEY = 'research.terminal.live.v2';
-const TIMEFRAMES = new Set(['1m','5m','15m','30m','1h','4h','1d','1w']);
-const TIMEFRAME_SECONDS = {'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800};
+const TIMEFRAMES = new Set(TIMEFRAME_IDS);
 const RANGE_SECONDS = {'1D':86400,'5D':5*86400,'1M':30*86400,'3M':90*86400};
 const MIN_VISIBLE_BARS = 16;
-const defaultChart = id => ({ assetId:id, source:'auto', timeframe:'1h', comparisons:[],showMA:false });
-const defaults = () => ({version:1,workspace:'global',layout:4,active:0,sync:true,global:['spx','gold','btc','hsi'].map(defaultChart),compare:[{...defaultChart('spx'),comparisons:['gold','btc','dxy']}],drawings:{},notes:[],alerts:[]});
+const defaultChart = id => ({ assetId:id, source:'auto', timeframe:(globalThis.innerWidth&&globalThis.innerWidth<=800)?'1d':'1h', comparisons:[],showMA:false });
+const defaults = () => ({version:1,workspace:'global',layout:(globalThis.innerWidth&&globalThis.innerWidth<=800)?1:(globalThis.innerWidth&&globalThis.innerWidth<=1100)?2:4,active:0,sync:true,global:['spx','gold','btc','hsi'].map(defaultChart),compare:[{...defaultChart('spx'),comparisons:['gold','btc','dxy']}],drawings:{},notes:[],alerts:[]});
 let state=defaults(),saved=false;
 try {
   const stored=JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -91,6 +108,34 @@ let chartInstances=[],focusIndex=null,workspaceLayout=null,autoSaveTimer;
 let aiResearch=null;
 const themeController=new ThemeController({onChange:()=>{chartInstances.forEach(chart=>chart.applyTheme());}});
 function ensurePanel(id){if(workspaceLayout&&!workspaceLayout.getState().layouts[state.workspace].panels[id])workspaceLayout.togglePanel(id);}
+const WATCH_GROUP_KEY='research.terminal.watchGroup.v1';
+const WATCH_ORDER_KEY='research.terminal.watchOrder.v1';
+const WATCH_GROUP_ORDER_KEY='guanlan_watch_group_order_v1';
+const WATCH_CUSTOM_GROUPS_KEY='research.terminal.watchCustomGroups.v1';
+const WATCH_ASSET_GROUP_KEY='research.terminal.watchAssetGroup.v1';
+const WATCH_DETAIL_COLLAPSED_KEY='research.terminal.watchDetailCollapsed.v1';
+const WATCH_DETAIL_HEIGHT_KEY='research.terminal.watchDetailHeight.v1';
+const WATCH_HIDDEN_KEY='research.terminal.watchHidden.v1';
+let watchDetailHeight=(()=>{try{const v=Number(localStorage.getItem(WATCH_DETAIL_HEIGHT_KEY));return Number.isFinite(v)&&v>=56?Math.round(v):null;}catch{return null;}})();
+let watchDetailResizerReady=false;
+let hiddenWatchIds=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_HIDDEN_KEY)||'[]');return new Set(Array.isArray(v)?v.map(x=>String(x)):[]);}catch{return new Set();}})();
+const watchPriceTicks=new Map();
+const builtinWatchGroups=()=>[...new Set(ASSETS.map(a=>a.market).filter(Boolean))];
+let customWatchGroups=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_CUSTOM_GROUPS_KEY)||'[]');return Array.isArray(v)?[...new Set(v.map(x=>String(x||'').trim()).filter(x=>x&&x!=='自选'&&x!=='all'&&x!=='全部'))]:[];}catch{return [];}})();
+let watchAssetGroup=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_ASSET_GROUP_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}})();
+let watchDetailCollapsed=(()=>{try{return localStorage.getItem(WATCH_DETAIL_COLLAPSED_KEY)==='1';}catch{return false;}})();
+const allWatchGroups=()=>[...new Set([...builtinWatchGroups(),'自选',...customWatchGroups])];
+let watchGroup=(()=>{try{const v=localStorage.getItem(WATCH_GROUP_KEY);return allWatchGroups().includes(v)||v==='all'?v:'all';}catch{return 'all';}})();
+let watchOrder=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_ORDER_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}})();
+let watchGroupOrder=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_GROUP_ORDER_KEY)||'[]');return Array.isArray(v)?v.map(x=>String(x)):[];}catch{return [];}})();
+let draggingWatchId=null, draggingTabKey=null, watchRenderDeferred=false, watchDndReady=false, suppressWatchClickUntil=0;
+const chartHoverTime=new Map();
+let chartBusyCount=0;
+let watchRefreshGen=0, pollRound=0, liveQuoteBusy=false;
+let lastLiveTick=0;let liveStream=null, liveStreamKey='', liveStreamConnected=false, liveStreamSyncTimer=null, tickFlushTimer=null;
+const pendingTickDirs=new Map(), pendingTickIds=new Set();
+let streamTVMap=new Map(), streamBNMap=new Map();
+const shortSymbol=sym=>String(sym||'').includes(':')?String(sym).split(':').slice(1).join(':'):String(sym||'');
 let tool='cursor', magnet=false, bottomTab='notes', toastTimer, researchRequest=0, currentResearch=null, currentQuestion='', currentContext=null;
 const configs=()=>state.workspace==='compare'?state.compare:state.global;
 const visibleIndices=()=>state.workspace==='compare'?[0]:focusIndex===null?Array.from({length:state.layout},(_,index)=>index):[focusIndex];
@@ -119,31 +164,416 @@ async function persist(silent=false){
 }
 function sparkline(asset){const b=(getBars(asset.id,'1d').length?getBars(asset.id,'1d'):getBars(asset.id,'1h')).slice(-28);if(b.length<2)return '';const v=b.map(x=>x.close),lo=Math.min(...v),hi=Math.max(...v);return `<svg class="tile-sparkline" viewBox="0 0 48 22" aria-hidden="true"><path d="${v.map((p,i)=>`${i?'L':'M'}${(i*48/(v.length-1)).toFixed(1)} ${(20-(p-lo)/(hi-lo||1)*18).toFixed(1)}`).join(' ')}" fill="none" stroke="${asset.change>=0?'var(--up)':'var(--red)'}" stroke-width="1.3"/></svg>`;}
 function renderRibbon(){ $('#market-ribbon').innerHTML=['spx','hsi','sh','gold','btc','oil'].map(id=>{const a=assetById(id);return `<button class="market-tile" data-select-asset="${id}" title="切换当前图表为 ${escapeHTML(a.name)}"><div class="tile-top"><span>${escapeHTML(a.name)}</span><span class="tile-code">${escapeHTML(a.symbol)}</span></div><div class="tile-value">${formatPrice(a,a.price)}<span class="tile-change ${tone(a.change)}">${sign(a.change)}</span></div>${sparkline(a)}</button>`;}).join(''); }
-function renderWatchlist(){ const count=$('#watch-count');if(count)count.textContent=ASSETS.filter(a=>!a.unavailable).length; $('#watchlist-rows').innerHTML=ASSETS.filter(a=>!a.unavailable||a.id===activeConfig().assetId).map(a=>`<button class="watch-row ${a.id===activeConfig().assetId?'active':''}" data-select-asset="${a.id}" title="在活动图查看 ${escapeHTML(a.name)}"><span class="watch-asset">${assetIcon(a)}<span><strong>${escapeHTML(a.name)}</strong><small>${escapeHTML(a.symbol)} · ${escapeHTML(a.market)}</small></span></span><span class="watch-price">${formatPrice(a,a.price)}</span><span class="watch-change ${tone(a.change)}">${sign(a.change)}</span></button>`).join(''); }
+let lastAppliedWatchlistRev=-1, watchlistSyncTimer=null;
+function buildWatchlistPayload(){return {updatedAt:Date.now(),customWatchGroups:[...customWatchGroups],watchAssetGroup:{...watchAssetGroup},watchOrder:{...watchOrder},watchGroupOrder:[...watchGroupOrder],hiddenWatchIds:[...hiddenWatchIds],savedAssets:getSavedAssets()};}
+function scheduleSyncWatchlist(){if(applyingShared||!personalSync)return;clearTimeout(watchlistSyncTimer);watchlistSyncTimer=setTimeout(()=>{if(applyingShared||!personalSync)return;void personalSync.set({id:'watchlist:state',kind:'watchlist',scope:'watchlist',deleted:false,value:buildWatchlistPayload()}).then(()=>personalSync.sync()).catch(()=>{});},400);}
+function applySyncedWatchlist(){
+  if(!personalSync)return false;
+  const wl=personalSync.entities.get('watchlist:state');
+  if(!wl||wl.deleted||!wl.value||wl.rev===lastAppliedWatchlistRev)return false;
+  lastAppliedWatchlistRev=wl.rev;
+  const v=wl.value;
+  const prev=applyingShared;applyingShared=true;
+  try{
+    if(Array.isArray(v.savedAssets))applySyncedSavedAssets(v.savedAssets);
+    if(Array.isArray(v.customWatchGroups)){customWatchGroups=[...new Set(v.customWatchGroups.map(x=>String(x||'').trim()).filter(x=>x&&x!=='自选'&&x!=='all'&&x!=='全部'))];try{localStorage.setItem(WATCH_CUSTOM_GROUPS_KEY,JSON.stringify(customWatchGroups));}catch{}}
+    if(v.watchAssetGroup&&typeof v.watchAssetGroup==='object'&&!Array.isArray(v.watchAssetGroup)){watchAssetGroup={...v.watchAssetGroup};try{localStorage.setItem(WATCH_ASSET_GROUP_KEY,JSON.stringify(watchAssetGroup));}catch{}}
+    if(v.watchOrder&&typeof v.watchOrder==='object'&&!Array.isArray(v.watchOrder)){watchOrder={...v.watchOrder};try{localStorage.setItem(WATCH_ORDER_KEY,JSON.stringify(watchOrder));}catch{}}
+    if(Array.isArray(v.watchGroupOrder)){watchGroupOrder=v.watchGroupOrder.map(x=>String(x));try{localStorage.setItem(WATCH_GROUP_ORDER_KEY,JSON.stringify(watchGroupOrder));}catch{}}
+    if(Array.isArray(v.hiddenWatchIds)){hiddenWatchIds=new Set(v.hiddenWatchIds.map(x=>String(x)));try{localStorage.setItem(WATCH_HIDDEN_KEY,JSON.stringify([...hiddenWatchIds]));}catch{}}
+    if(!allWatchGroups().includes(watchGroup)&&watchGroup!=='all')watchGroup='all';
+  }finally{applyingShared=prev;}
+  return true;
+}
+function saveWatchOrder(group,ids){watchOrder[group]=ids;try{localStorage.setItem(WATCH_ORDER_KEY,JSON.stringify(watchOrder));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
+function saveWatchGroupOrder(ids){watchGroupOrder=ids;try{localStorage.setItem(WATCH_GROUP_ORDER_KEY,JSON.stringify(ids));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
+function orderedWatchTabKeys(){const base=[...allWatchGroups(),'all'];if(!watchGroupOrder.length)return base;const rank=new Map(watchGroupOrder.map((k,i)=>[k,i]));return [...base].sort((a,b)=>(rank.has(a)?rank.get(a):1e9)-(rank.has(b)?rank.get(b):1e9));}
+function saveCustomWatchGroups(){try{localStorage.setItem(WATCH_CUSTOM_GROUPS_KEY,JSON.stringify(customWatchGroups));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
+function saveWatchAssetGroups(){try{localStorage.setItem(WATCH_ASSET_GROUP_KEY,JSON.stringify(watchAssetGroup));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
+function saveHiddenWatchIds(){try{localStorage.setItem(WATCH_HIDDEN_KEY,JSON.stringify([...hiddenWatchIds]));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
+function tvWatchChange(n){return Number.isFinite(n)?`${Math.abs(n)<0.005?'0.00':n.toFixed(2)}%`:'';}
+function renderWatchPriceHTML(a){if(!Number.isFinite(a?.price))return '';const txt=formatPrice(a,a.price);const tk=watchPriceTicks.get(a.id);if(tk&&tk.text===txt&&tk.dir&&tk.idx>=0&&tk.idx<txt.length){return `${escapeHTML(txt.slice(0,tk.idx))}<span class="tick-tail ${tk.dir>0?'tick-up':'tick-down'}">${escapeHTML(txt.slice(tk.idx))}</span>`;}return escapeHTML(txt);}
+function removeWatchAsset(id){const removed=ASSETS.find(a=>a.id===id);let changed=false;if(id?.startsWith('sym_')&&removeSavedAsset(id)){changed=true;if(Object.prototype.hasOwnProperty.call(watchAssetGroup,id)){delete watchAssetGroup[id];saveWatchAssetGroups();}}else if(removed){hiddenWatchIds.add(id);saveHiddenWatchIds();changed=true;}if(changed){for(const grp of Object.keys(watchOrder))if(Array.isArray(watchOrder[grp]))saveWatchOrder(grp,watchOrder[grp].filter(x=>x!==id));scheduleSyncWatchlist();renderWatchlist();toast(`已从自选移除 ${removed?shortSymbol(removed.symbol):id}`);}}
+function defaultAssetGroup(a){return a?.market||'自选';}
+function assetGroup(a){const mapped=watchAssetGroup[a.id];return mapped&&allWatchGroups().includes(mapped)?mapped:defaultAssetGroup(a);}
+function groupFilter(group,a){if(group==='all')return true;return assetGroup(a)===group;}
+function orderedWatchItems(group){const list=ASSETS.filter(a=>!a.unavailable&&!hiddenWatchIds.has(a.id)&&groupFilter(group,a));const order=Array.isArray(watchOrder[group])?watchOrder[group]:[];if(!order.length)return list;const rank=new Map(order.map((id,i)=>[id,i]));return [...list].sort((x,y)=>{const rx=rank.has(x.id)?rank.get(x.id):1e9,ry=rank.has(y.id)?rank.get(y.id):1e9;return rx-ry;});}
+function closeWatchGroupMenu(){const menu=$('#watch-group-menu');if(menu){menu.hidden=true;delete menu.dataset.assetId;delete menu.dataset.menuMode;}}
+function moveAssetToGroup(assetId,targetGroup){
+  const a=ASSETS.find(x=>x.id===assetId);if(!a||!allWatchGroups().includes(targetGroup))return;
+  if(hiddenWatchIds.has(assetId)){hiddenWatchIds.delete(assetId);saveHiddenWatchIds();}
+  const prevGroup=assetGroup(a);
+  watchAssetGroup[assetId]=targetGroup;saveWatchAssetGroups();
+  if(prevGroup!==targetGroup&&Array.isArray(watchOrder[prevGroup]))saveWatchOrder(prevGroup,watchOrder[prevGroup].filter(x=>x!==assetId));
+  const cur=orderedWatchItems(targetGroup).map(x=>x.id).filter(x=>x!==assetId);
+  saveWatchOrder(targetGroup,[assetId,...cur]);
+  closeWatchGroupMenu();renderWatchlist();toast(`已将「${a.name}」移至「${targetGroup}」`);
+}
+function openWatchGroupMenu(assetId,anchorOrPoint,mode='group'){
+  const a=ASSETS.find(x=>x.id===assetId);if(!a)return;
+  let menu=$('#watch-group-menu');
+  if(!menu){menu=document.createElement('div');menu.id='watch-group-menu';menu.className='watch-group-menu';menu.hidden=true;menu.setAttribute('role','menu');document.body.appendChild(menu);}
+  if(mode==='group'&&!menu.hidden&&menu.dataset.assetId===assetId&&menu.dataset.menuMode==='group'){closeWatchGroupMenu();return;}
+  const cur=assetGroup(a);menu.dataset.assetId=assetId;menu.dataset.menuMode=mode;
+  if(mode==='full'){
+    menu.innerHTML=`<div class="watch-group-menu-title">${escapeHTML(shortSymbol(a.symbol))} · ${escapeHTML(a.name)}</div><button type="button" data-pin-asset="${escapeHTML(a.id)}"><span>↑ 置顶到首位</span></button><div class="watch-group-menu-sep"></div><div class="watch-group-menu-title">移动到分组</div>${allWatchGroups().map(g=>`<button type="button" class="${g===cur?'active':''}" data-move-asset-id="${escapeHTML(a.id)}" data-move-target="${escapeHTML(g)}"><span>${escapeHTML(g)}</span>${g===cur?'<span>✓</span>':''}</button>`).join('')}<button type="button" data-move-new-group="${escapeHTML(a.id)}"><span>＋ 新建分组并移入…</span></button><div class="watch-group-menu-sep"></div><button type="button" class="danger" data-remove-watch="${escapeHTML(a.id)}"><span>× 从自选移除</span></button>`;
+  }else{
+    menu.innerHTML=`<div class="watch-group-menu-title">移动「${escapeHTML(a.name)}」到</div>${allWatchGroups().map(g=>`<button type="button" class="${g===cur?'active':''}" data-move-asset-id="${escapeHTML(a.id)}" data-move-target="${escapeHTML(g)}"><span>${escapeHTML(g)}</span>${g===cur?'<span>✓</span>':''}</button>`).join('')}<div class="watch-group-menu-sep"></div><button type="button" data-move-new-group="${escapeHTML(a.id)}"><span>＋ 新建分组并移入…</span></button>`;
+  }
+  menu.hidden=false;const mw=menu.offsetWidth||180,mh=menu.offsetHeight||240;
+  let left,top;
+  if(anchorOrPoint&&typeof anchorOrPoint.getBoundingClientRect==='function'){
+    const r=anchorOrPoint.getBoundingClientRect();
+    left=Math.max(8,Math.min(r.right-mw,window.innerWidth-mw-8));
+    top=r.bottom+4+mh<=window.innerHeight-8?r.bottom+4:Math.max(8,r.top-mh-4);
+  }else{
+    const px=anchorOrPoint?.x??window.innerWidth/2,py=anchorOrPoint?.y??window.innerHeight/2;
+    left=px+mw<=window.innerWidth-8?Math.max(8,px):Math.max(8,window.innerWidth-mw-8);
+    top=py+mh<=window.innerHeight-8?Math.max(8,py):Math.max(8,py-mh);
+  }
+  menu.style.left=`${left}px`;menu.style.top=`${top}px`;
+}
+function openWatchGroupManager(pendingAssetId=null){
+  closeWatchGroupMenu();
+  openUtility(pendingAssetId?'新建分组并移入':'管理自选分组','WATCHLIST GROUPS',`<form class="settings-form" id="watch-group-create-form"><label>新建自选分组<div style="display:flex;gap:8px"><input id="new-watch-group-name" maxlength="16" placeholder="例如：贵金属、核心观察、黄金" aria-label="分组名称"/><button type="submit" class="primary-button">${pendingAssetId?'创建并移入':'创建分组'}</button></div></label><p class="settings-status" id="watch-group-mgr-err"></p></form><p class="settings-hint">支持跨组长按拖动、右键切换、行内快速移入，以及在右下角详情卡片换组；按品种市场分类自动生成的默认分组保留固定。</p><div class="watch-group-mgr-list" id="watch-group-mgr-list"></div>`);
+  const input=$('#new-watch-group-name'),errEl=$('#watch-group-mgr-err'),listEl=$('#watch-group-mgr-list');
+  const validateName=(raw,exclude='')=>{const name=String(raw||'').trim();if(!name)return {error:'请输入分组名称'};if(name.length>16)return {error:'分组名称请控制在 16 个字符以内'};if(name==='all'||name==='全部')return {error:'不能使用保留名称'};if(name!==exclude&&allWatchGroups().includes(name))return {error:`分组「${name}」已存在`};return {name};};
+  const renderMgrList=()=>{if(!customWatchGroups.length){listEl.innerHTML='<div class="no-results">尚未创建自定义分组，可在上方输入名称新建</div>';return;}listEl.innerHTML=customWatchGroups.map(g=>{const cnt=ASSETS.filter(a=>!a.unavailable&&assetGroup(a)===g).length;return `<div class="watch-group-mgr-row" data-mgr-group="${escapeHTML(g)}"><strong>${escapeHTML(g)} <span class="muted">(${cnt})</span></strong><button type="button" class="secondary-button" data-rename-group="${escapeHTML(g)}">重命名</button><button type="button" class="secondary-button" data-delete-group="${escapeHTML(g)}">删除</button></div>`;}).join('');};
+  $('#watch-group-create-form').onsubmit=e=>{e.preventDefault();errEl.textContent='';const check=validateName(input.value);if(check.error){errEl.textContent=check.error;input.focus();return;}customWatchGroups.push(check.name);saveCustomWatchGroups();watchGroup=check.name;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}if(pendingAssetId){moveAssetToGroup(pendingAssetId,check.name);closeDialog('utility-dialog');return;}input.value='';renderMgrList();renderWatchlist();toast(`已创建分组「${check.name}」`);};
+  listEl.onclick=e=>{const ren=e.target.closest('[data-rename-group]'),del=e.target.closest('[data-delete-group]'),cancel=e.target.closest('[data-cancel-rename]'),save=e.target.closest('[data-save-rename]');
+    if(ren){const oldName=ren.dataset.renameGroup,row=ren.closest('.watch-group-mgr-row');row.innerHTML=`<input class="rename-group-input" maxlength="16" value="${escapeHTML(oldName)}"/><button type="button" class="primary-button" data-save-rename="${escapeHTML(oldName)}">保存</button><button type="button" class="secondary-button" data-cancel-rename="1">取消</button>`;row.querySelector('input').focus();return;}
+    if(cancel){renderMgrList();return;}
+    if(save){const oldName=save.dataset.saveRename,row=save.closest('.watch-group-mgr-row'),check=validateName(row.querySelector('.rename-group-input')?.value,oldName);if(check.error){errEl.textContent=check.error;return;}errEl.textContent='';if(check.name!==oldName){customWatchGroups=customWatchGroups.map(x=>x===oldName?check.name:x);saveCustomWatchGroups();for(const k of Object.keys(watchAssetGroup))if(watchAssetGroup[k]===oldName)watchAssetGroup[k]=check.name;saveWatchAssetGroups();if(Array.isArray(watchOrder[oldName])){watchOrder[check.name]=watchOrder[oldName];delete watchOrder[oldName];saveWatchOrder(check.name,watchOrder[check.name]);}if(watchGroupOrder.includes(oldName))saveWatchGroupOrder(watchGroupOrder.map(x=>x===oldName?check.name:x));if(watchGroup===oldName){watchGroup=check.name;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}}renderWatchlist();toast(`已重命名为「${check.name}」`);}renderMgrList();return;}
+    if(del){const grp=del.dataset.deleteGroup;customWatchGroups=customWatchGroups.filter(x=>x!==grp);saveCustomWatchGroups();for(const k of Object.keys(watchAssetGroup))if(watchAssetGroup[k]===grp)watchAssetGroup[k]='自选';saveWatchAssetGroups();if(Object.prototype.hasOwnProperty.call(watchOrder,grp)){delete watchOrder[grp];try{localStorage.setItem(WATCH_ORDER_KEY,JSON.stringify(watchOrder));}catch{}}if(watchGroupOrder.includes(grp))saveWatchGroupOrder(watchGroupOrder.filter(x=>x!==grp));if(watchGroup===grp){watchGroup='自选';try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}}renderMgrList();renderWatchlist();toast(`已删除分组「${grp}」，组内品种已移回「自选」`);}
+  };
+  renderMgrList();setTimeout(()=>input.focus(),20);
+}
+function renderWatchTabs(){const tabs=$('#watchlist-tabs');if(!tabs)return;if(!allWatchGroups().includes(watchGroup)&&watchGroup!=='all'){watchGroup='all';}tabs.innerHTML=`${orderedWatchTabKeys().map(g=>g==='all'?`<button class="${watchGroup==='all'?'active':''}" data-watch-group="all" title="点击切换分组 · 长按拖动调整标签顺序">全部</button>`:`<button class="${watchGroup===g?'active':''}" data-watch-group="${escapeHTML(g)}" title="点击切换分组 · 长按拖动调整标签顺序">${escapeHTML(g)}</button>`).join('')}<button type="button" class="watchlist-tab-add" data-manage-watch-groups="1" title="新建或管理自定义分组">＋</button>`;}
+function bindWatchlistDnD(){if(watchDndReady)return;const box=$('#watchlist-rows'),tabs=$('#watchlist-tabs');if(!box)return;watchDndReady=true;
+  box.addEventListener('dragstart',e=>e.preventDefault());
+  tabs?.addEventListener('dragstart',e=>e.preventDefault());
+  const clearMarks=()=>box.querySelectorAll('.drag-over-top,.drag-over-bottom').forEach(el=>el.classList.remove('drag-over-top','drag-over-bottom'));
+  const clearTabMarks=()=>tabs?.querySelectorAll('.drag-over-tab,.tab-drop-left,.tab-drop-right').forEach(el=>el.classList.remove('drag-over-tab','tab-drop-left','tab-drop-right'));
+  let pressTimer=null,pressInfo=null,dragGhost=null;
+  let tabPressTimer=null,tabPressInfo=null,tabGhost=null,tabDropTarget=null;
+  const detachWin=()=>{window.removeEventListener('pointermove',onWinMove,true);window.removeEventListener('pointerup',onWinUp,true);window.removeEventListener('pointercancel',onWinCancel,true);window.removeEventListener('blur',onWinCancel);window.removeEventListener('keydown',onWinKey,true);};
+  const cleanupDrag=()=>{
+    if(pressTimer){clearTimeout(pressTimer);pressTimer=null;}
+    if(tabPressTimer){clearTimeout(tabPressTimer);tabPressTimer=null;}
+    if(dragGhost){dragGhost.remove();dragGhost=null;}
+    if(tabGhost){tabGhost.remove();tabGhost=null;}
+    pressInfo=null;tabPressInfo=null;tabDropTarget=null;clearMarks();clearTabMarks();
+    document.body.classList.remove('watch-long-dragging');
+    box.querySelectorAll('.watch-row.dragging').forEach(el=>el.classList.remove('dragging'));
+    tabs?.querySelectorAll('.tab-dragging').forEach(el=>el.classList.remove('tab-dragging'));
+    detachWin();
+  };
+  const updateHover=(cx,cy)=>{
+    const br=box.getBoundingClientRect();
+    if(cx>=br.left&&cx<=br.right){
+      if(cy>=br.top&&cy<br.top+30)box.scrollTop-=8;
+      else if(cy<=br.bottom&&cy>br.bottom-30)box.scrollTop+=8;
+    }
+    clearMarks();clearTabMarks();
+    for(const btn of tabs?.querySelectorAll('[data-watch-group]')||[]){
+      if(btn.dataset.watchGroup==='all')continue;
+      const tr=btn.getBoundingClientRect();
+      if(cx>=tr.left&&cx<=tr.right&&cy>=tr.top&&cy<=tr.bottom){btn.classList.add('drag-over-tab');return;}
+    }
+    const rows=[...box.querySelectorAll('.watch-row')].filter(rEl=>rEl.dataset.watchId!==draggingWatchId);
+    if(!rows.length)return;
+    if(cx>=br.left-24&&cx<=br.right+24){
+      for(const rEl of rows){
+        const rr=rEl.getBoundingClientRect();
+        if(cy>=rr.top&&cy<=rr.bottom){rEl.classList.add(cy<rr.top+rr.height/2?'drag-over-top':'drag-over-bottom');return;}
+      }
+      if(cy<rows[0].getBoundingClientRect().top){rows[0].classList.add('drag-over-top');return;}
+      if(cy<=br.bottom+48){rows[rows.length-1].classList.add('drag-over-bottom');}
+    }
+  };
+  const updateTabHover=(cx,cy)=>{
+    clearTabMarks();tabDropTarget=null;
+    const btns=[...(tabs?.querySelectorAll('[data-watch-group]')||[])].filter(b=>b.dataset.watchGroup!==draggingTabKey);
+    if(!btns.length)return;
+    let rowBtns=btns.filter(b=>{const r=b.getBoundingClientRect();return cy>=r.top-8&&cy<=r.bottom+8;});
+    if(!rowBtns.length)rowBtns=btns;
+    let best=null,bestDist=Infinity;
+    for(const b of rowBtns){
+      const r=b.getBoundingClientRect();
+      if(cx>=r.left&&cx<=r.right&&cy>=r.top-8&&cy<=r.bottom+8){best=b;break;}
+      const dist=Math.hypot(cx-(r.left+r.width/2),cy-(r.top+r.height/2));
+      if(dist<bestDist){bestDist=dist;best=b;}
+    }
+    if(!best)return;
+    const br=best.getBoundingClientRect(),before=cx<br.left+br.width/2;
+    best.classList.add(before?'tab-drop-left':'tab-drop-right');
+    tabDropTarget={key:best.dataset.watchGroup,before};
+  };
+  const startLongDrag=()=>{
+    pressTimer=null;if(!pressInfo||!pressInfo.row.isConnected){cleanupDrag();return;}
+    closeWatchGroupMenu();window.getSelection?.()?.removeAllRanges?.();
+    draggingWatchId=pressInfo.id;
+    pressInfo.row.classList.add('dragging');
+    document.body.classList.add('watch-long-dragging');
+    const ghost=pressInfo.row.cloneNode(true);
+    ghost.className='watch-row watch-drag-ghost';
+    ghost.removeAttribute('data-select-asset');ghost.removeAttribute('data-watch-id');
+    const r=pressInfo.rect;
+    Object.assign(ghost.style,{left:`${r.left}px`,top:`${pressInfo.curY-pressInfo.offsetY}px`,width:`${r.width}px`,height:`${r.height}px`,margin:'0'});
+    document.body.appendChild(ghost);dragGhost=ghost;
+    updateHover(pressInfo.curX,pressInfo.curY);
+  };
+  const startTabLongDrag=()=>{
+    tabPressTimer=null;if(!tabPressInfo||!tabPressInfo.btn.isConnected){cleanupDrag();return;}
+    closeWatchGroupMenu();window.getSelection?.()?.removeAllRanges?.();
+    draggingTabKey=tabPressInfo.key;
+    tabPressInfo.btn.classList.add('tab-dragging');
+    document.body.classList.add('watch-long-dragging');
+    const ghost=document.createElement('div');
+    ghost.className='watch-tab-ghost';
+    ghost.textContent=tabPressInfo.btn.textContent;
+    Object.assign(ghost.style,{left:`${tabPressInfo.curX-tabPressInfo.offsetX}px`,top:`${tabPressInfo.curY-tabPressInfo.offsetY}px`});
+    document.body.appendChild(ghost);tabGhost=ghost;
+    updateTabHover(tabPressInfo.curX,tabPressInfo.curY);
+  };
+  const onWinMove=e=>{
+    if(tabPressInfo){
+      tabPressInfo.curX=e.clientX;tabPressInfo.curY=e.clientY;
+      if(!draggingTabKey){
+        if(Math.hypot(e.clientX-tabPressInfo.startX,e.clientY-tabPressInfo.startY)>10)cleanupDrag();
+        return;
+      }
+      if(tabGhost){
+        tabGhost.style.left=`${e.clientX-tabPressInfo.offsetX}px`;
+        tabGhost.style.top=`${Math.max(8,Math.min(window.innerHeight-36,e.clientY-tabPressInfo.offsetY))}px`;
+      }
+      updateTabHover(e.clientX,e.clientY);
+      return;
+    }
+    if(!pressInfo)return;
+    pressInfo.curX=e.clientX;pressInfo.curY=e.clientY;
+    if(!draggingWatchId){
+      if(Math.hypot(e.clientX-pressInfo.startX,e.clientY-pressInfo.startY)>10)cleanupDrag();
+      return;
+    }
+    if(dragGhost){
+      const left=pressInfo.rect.left+(e.clientX-pressInfo.startX);
+      const top=Math.max(8,Math.min(window.innerHeight-pressInfo.rect.height-8,e.clientY-pressInfo.offsetY));
+      dragGhost.style.left=`${left}px`;dragGhost.style.top=`${top}px`;
+    }
+    updateHover(e.clientX,e.clientY);
+  };
+  const onWinUp=e=>{
+    if(draggingTabKey){
+      e.preventDefault();suppressWatchClickUntil=Date.now()+300;
+      const dragKey=draggingTabKey,drop=tabDropTarget;
+      cleanupDrag();draggingTabKey=null;
+      if(drop&&drop.key!==dragKey){
+        const keys=orderedWatchTabKeys(),from=keys.indexOf(dragKey);
+        if(from>=0){keys.splice(from,1);let to=keys.indexOf(drop.key);if(to>=0){if(!drop.before)to++;keys.splice(to,0,dragKey);saveWatchGroupOrder(keys);}}
+        renderWatchTabs();
+      }
+      return;
+    }
+    if(!draggingWatchId){cleanupDrag();return;}
+    e.preventDefault();suppressWatchClickUntil=Date.now()+300;
+    const dragId=draggingWatchId;
+    const tabTarget=tabs?.querySelector('.drag-over-tab')?.dataset.watchGroup;
+    const rowTop=box.querySelector('.watch-row.drag-over-top'),rowBot=box.querySelector('.watch-row.drag-over-bottom');
+    const rowTarget=rowTop||rowBot,insertBefore=Boolean(rowTop);
+    cleanupDrag();draggingWatchId=null;
+    if(tabTarget&&tabTarget!=='all'){watchRenderDeferred=false;moveAssetToGroup(dragId,tabTarget);return;}
+    if(rowTarget&&rowTarget.dataset.watchId!==dragId){
+      const ids=orderedWatchItems(watchGroup).map(x=>x.id),from=ids.indexOf(dragId);
+      if(from>=0){ids.splice(from,1);let to=ids.indexOf(rowTarget.dataset.watchId);if(to>=0){if(!insertBefore)to++;ids.splice(to,0,dragId);saveWatchOrder(watchGroup,ids);}}
+      watchRenderDeferred=false;renderWatchlist();return;
+    }
+    if(watchRenderDeferred){watchRenderDeferred=false;renderWatchlist();}
+  };
+  const onWinCancel=()=>{const wasWatch=Boolean(draggingWatchId);cleanupDrag();draggingWatchId=null;draggingTabKey=null;if(wasWatch&&watchRenderDeferred){watchRenderDeferred=false;renderWatchlist();}};
+  const onWinKey=e=>{if(e.key==='Escape')onWinCancel();};
+  const bindWin=()=>{window.addEventListener('pointermove',onWinMove,true);window.addEventListener('pointerup',onWinUp,true);window.addEventListener('pointercancel',onWinCancel,true);window.addEventListener('blur',onWinCancel);window.addEventListener('keydown',onWinKey,true);};
+  box.addEventListener('pointerdown',e=>{
+    if(e.button!==0||draggingWatchId||draggingTabKey||e.target.closest('button'))return;
+    const row=e.target.closest('.watch-row');if(!row)return;
+    cleanupDrag();
+    const r=row.getBoundingClientRect();
+    pressInfo={id:row.dataset.watchId,row,startX:e.clientX,startY:e.clientY,curX:e.clientX,curY:e.clientY,offsetY:e.clientY-r.top,rect:r};
+    bindWin();
+    pressTimer=setTimeout(startLongDrag,200);
+  });
+  tabs?.addEventListener('pointerdown',e=>{
+    if(e.button!==0||draggingWatchId||draggingTabKey)return;
+    const btn=e.target.closest('[data-watch-group]');if(!btn)return;
+    cleanupDrag();
+    const r=btn.getBoundingClientRect();
+    tabPressInfo={key:btn.dataset.watchGroup,btn,startX:e.clientX,startY:e.clientY,curX:e.clientX,curY:e.clientY,offsetX:e.clientX-r.left,offsetY:e.clientY-r.top,rect:r};
+    bindWin();
+    tabPressTimer=setTimeout(startTabLongDrag,200);
+  });
+  box.addEventListener('scroll',closeWatchGroupMenu,{passive:true});
+  box.addEventListener('contextmenu',e=>{if(pressTimer){clearTimeout(pressTimer);pressTimer=null;}const row=e.target.closest('.watch-row');if(!row)return;e.preventDefault();openWatchGroupMenu(row.dataset.watchId,{x:e.clientX,y:e.clientY},'full');});
+  document.addEventListener('contextmenu',e=>{if(!e.target.closest('.watch-row'))closeWatchGroupMenu();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')closeWatchGroupMenu();});
+  box.addEventListener('keydown',e=>{const row=e.target.closest('.watch-row');if(!row||e.target.closest('button'))return;if(e.key==='Enter'||e.key===' '){e.preventDefault();selectAsset(row.dataset.selectAsset);}});
+}
+function formatSignedDelta(a,val){if(!Number.isFinite(val))return '—';const dec=a?.decimals??2;const txt=new Intl.NumberFormat('en-US',{minimumFractionDigits:dec,maximumFractionDigits:dec}).format(Math.abs(val));return `${val>=0?'+':'-'}${txt}`;}
+function formatCompactVol(v){if(!Number.isFinite(v)||v<0)return '—';const abs=Math.abs(v);if(abs>=1e9)return `${(v/1e9).toFixed(2)}B`;if(abs>=1e6)return `${(v/1e6).toFixed(2)}M`;if(abs>=1e3)return `${(v/1e3).toFixed(2)}K`;return new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(v);}
+function applyWatchDetailHeight(h){
+  const card=$('#watch-detail-card');if(!card)return null;
+  if(watchDetailCollapsed||h==null||!Number.isFinite(h)){card.style.height='';return null;}
+  const sec=card.closest('.watchlist');
+  const secH=sec?sec.getBoundingClientRect().height:0;
+  const maxH=secH>180?Math.max(80,Math.round(secH-190)):460;
+  const clamped=Math.round(Math.max(56,Math.min(maxH,h)));
+  card.style.height=`${clamped}px`;
+  return clamped;
+}
+function bindWatchDetailResizer(){
+  if(watchDetailResizerReady)return;
+  const bar=$('#watch-detail-resizer');if(!bar)return;
+  watchDetailResizerReady=true;
+  let dragging=false,startY=0,startH=0,curH=null;
+  const detach=()=>{window.removeEventListener('pointermove',onMove,true);window.removeEventListener('pointerup',onUp,true);window.removeEventListener('pointercancel',onCancel,true);window.removeEventListener('blur',onCancel);};
+  const stop=save=>{
+    if(!dragging)return;
+    dragging=false;
+    bar.classList.remove('dragging');
+    document.body.classList.remove('watch-detail-resizing');
+    detach();
+    if(save&&curH!=null){watchDetailHeight=curH;try{localStorage.setItem(WATCH_DETAIL_HEIGHT_KEY,String(curH));}catch{}}
+  };
+  const onMove=ev=>{if(!dragging)return;ev.preventDefault();curH=applyWatchDetailHeight(startH+(startY-ev.clientY));};
+  const onUp=()=>stop(true);
+  const onCancel=()=>stop(false);
+  bar.addEventListener('pointerdown',e=>{
+    if(e.button!==0)return;
+    const card=$('#watch-detail-card');if(!card)return;
+    e.preventDefault();
+    if(watchDetailCollapsed){watchDetailCollapsed=false;try{localStorage.setItem(WATCH_DETAIL_COLLAPSED_KEY,'0');}catch{}renderWatchDetail();}
+    startY=e.clientY;
+    startH=card.getBoundingClientRect().height||160;
+    curH=startH;
+    dragging=true;
+    bar.classList.add('dragging');
+    document.body.classList.add('watch-detail-resizing');
+    window.addEventListener('pointermove',onMove,true);
+    window.addEventListener('pointerup',onUp,true);
+    window.addEventListener('pointercancel',onCancel,true);
+    window.addEventListener('blur',onCancel);
+  });
+  bar.addEventListener('dblclick',()=>{
+    watchDetailHeight=null;
+    try{localStorage.removeItem(WATCH_DETAIL_HEIGHT_KEY);}catch{}
+    if(watchDetailCollapsed){watchDetailCollapsed=false;try{localStorage.setItem(WATCH_DETAIL_COLLAPSED_KEY,'0');}catch{}}
+    renderWatchDetail();
+  });
+  window.addEventListener('resize',()=>{if(watchDetailHeight!=null)applyWatchDetailHeight(watchDetailHeight);});
+}
+const watchDayRequests=new Map();
+function ensureWatchDayData(c,snap){
+  const source=snap?.source?.id;if(!source||watchDetailCollapsed)return;
+  const key=`${c.assetId}:${source}`,now=Date.now(),last=watchDayRequests.get(key);if(last&&(last.busy||now-last.time<60000))return;
+  const mapping=assetById(c.assetId)?.sources?.find(s=>s.id===source);if(mapping?.timeframes&&!mapping.timeframes.includes('1d'))return;
+  watchDayRequests.set(key,{busy:true,time:now});
+  void fetchBars(c.assetId,'1d',{source,limit:2}).catch(()=>{}).finally(()=>{watchDayRequests.set(key,{busy:false,time:Date.now()});if(activeConfig()?.assetId===c.assetId)renderWatchDetail();});
+}
+function renderWatchDetail(){
+  bindWatchDetailResizer();
+  const host=$('#watch-detail-card');if(!host)return;
+  const c=activeConfig(),a=assetById(c?.assetId);if(!a){host.innerHTML='';return;}
+  const srcId=c.source||'auto',snap=getSnapshot(c.assetId,c.timeframe,srcId);
+  ensureWatchDayData(c,snap);
+  const candidate=getSnapshot(c.assetId,'1d',snap?.source?.id||srcId)||getSnapshot(c.assetId,'1d',srcId)||getSnapshot(c.assetId,'1d','auto');
+  const daySnap=candidate&&(!snap||candidate.source?.id===snap.source?.id&&candidate.source?.symbol===snap.source?.symbol)?candidate:null;
+  const dayBars=daySnap?.bars||[],bars=dayBars;
+  const lastBar=bars.at(-1),prevBar=bars.length>=2?bars.at(-2):null;
+  const price=snap?.quote?.price??daySnap?.quote?.price??a.price;
+  const changePct=snap?.quote?.changePercent??daySnap?.quote?.changePercent??a.change;
+  const absChange=Number.isFinite(snap?.quote?.change)?snap.quote.change:Number.isFinite(daySnap?.quote?.change)?daySnap.quote.change:Number.isFinite(a.quoteChange)?a.quoteChange:(lastBar&&prevBar&&Number.isFinite(lastBar.close)&&Number.isFinite(prevBar.close)?lastBar.close-prevBar.close:null);
+  const currency=a.currency||(/USDT$/i.test(a.symbol)?'USDT':'');
+  const statusText=snap?.error?'刷新失败 · 缓存':(snap?.delay?.label||daySnap?.delay?.label||a.quoteDelay||'等待真实行情');
+  const quoteTime=snap?.quote?.time||snap?.asOf||daySnap?.quote?.time||daySnap?.asOf||a.quoteTime;
+  const volStr=formatCompactVol(lastBar?.volume);
+  const rangeStr=lastBar&&Number.isFinite(lastBar.low)&&Number.isFinite(lastBar.high)?`${formatPrice(a,lastBar.low)} – ${formatPrice(a,lastBar.high)}`:'—';
+  const openStr=lastBar&&Number.isFinite(lastBar.open)?formatPrice(a,lastBar.open):'—';
+  const prevCloseStr=prevBar&&Number.isFinite(prevBar.close)?formatPrice(a,prevBar.close):'—';
+  const codeShort=shortSymbol(a.symbol),exText=a.exchange||a.market||'';
+  updateWatchDetailCard(host,{
+    assetId:a.id,iconKey:JSON.stringify([a.id,logoQueryFor(a),a.color,assetMark(a)]),chartIndex:state.active,
+    collapsed:watchDetailCollapsed,code:codeShort,symbol:a.symbol,name:a.name,exchange:exText,
+    meta:`${assetGroup(a)} · ${a.market}${snap?.source?.name?` · ${snap.source.name}`:''}`,
+    price:formatPrice(a,price),currency,percent:sign(changePct),delta:formatSignedDelta(a,absChange),tone:tone(changePct),
+    status:`${statusText}${quoteTime?` · 更新于 ${formatTime(quoteTime)}`:''}`,stale:Boolean(snap?.error),
+    volume:volStr,hasDay:Boolean(dayBars.length),range:rangeStr,open:openStr,previous:prevCloseStr,
+  },()=>assetIcon(a));
+  applyWatchDetailHeight(watchDetailHeight);
+}
+function formatChartCompactVol(v){if(!Number.isFinite(v)||v<0)return '—';const abs=Math.abs(v);if(abs>=1e9)return `${(v/1e9).toFixed(2)}B`;if(abs>=1e6)return `${(v/1e6).toFixed(2)}M`;if(abs>=1e3)return `${(v/1e3).toFixed(2)}K`;return new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(v);}
+function findBarIndexAtTime(bars,timeSec){let lo=0,hi=bars.length-1,ans=0;while(lo<=hi){const mid=(lo+hi)>>1;if(bars[mid].time<=timeSec){ans=mid;lo=mid+1;}else hi=mid-1;}return ans;}
+function updateChartOHLCV(index,hoverTimeSec=null){
+  const card=$(`[data-chart-index="${index}"]`);if(!card)return;
+  const el=$(`[data-chart-ohlcv="${index}"]`,card);if(!el)return;
+  const c=configs()[index];if(!c){card.classList.remove('has-ohlcv');el.innerHTML='';return;}
+  const a=assetById(c.assetId),bars=getSnapshot(c.assetId,c.timeframe,c.source||'auto')?.bars||[];
+  if(!bars.length){card.classList.remove('has-ohlcv');el.innerHTML='';return;}
+  const idx=Number.isFinite(hoverTimeSec)?findBarIndexAtTime(bars,hoverTimeSec):bars.length-1;
+  const bar=bars[idx],prev=idx>0?bars[idx-1]:null;
+  if(!bar||![bar.open,bar.high,bar.low,bar.close].every(Number.isFinite)){card.classList.remove('has-ohlcv');el.innerHTML='';return;}
+  const isUp=bar.close>=bar.open;
+  const ref=(prev&&Number.isFinite(prev.close)&&prev.close!==0)?prev.close:bar.open;
+  const delta=bar.close-ref,pct=ref?(delta/ref)*100:0;
+  const dTxt=formatPrice(a,Math.abs(delta));
+  const deltaStr=delta>0?`+${dTxt}`:delta<0?`-${dTxt}`:dTxt;
+  const pctStr=`${pct>0?'+':''}${Math.abs(pct)<0.005?'0.00':pct.toFixed(2)}%`;
+  const volHtml=Number.isFinite(bar.volume)&&bar.volume>0?`<span>成交量 <i>${escapeHTML(formatChartCompactVol(bar.volume))}</i></span>`:'';
+  el.className=`chart-ohlcv ${isUp?'up':'down'}`;
+  el.innerHTML=`<span>开=<i>${escapeHTML(formatPrice(a,bar.open))}</i></span><span>高=<i>${escapeHTML(formatPrice(a,bar.high))}</i></span><span>低=<i>${escapeHTML(formatPrice(a,bar.low))}</i></span><span>收=<i>${escapeHTML(formatPrice(a,bar.close))}</i></span><span><i>${escapeHTML(deltaStr)} (${escapeHTML(pctStr)})</i></span>${volHtml}`;
+  card.classList.add('has-ohlcv');
+}
+function renderWatchlist(){if(draggingWatchId){watchRenderDeferred=true;return;}renderWatchTabs();bindWatchlistDnD();const all=ASSETS.filter(a=>!a.unavailable&&!hiddenWatchIds.has(a.id));const shown=orderedWatchItems(watchGroup);const count=$('#watch-count');if(count)count.textContent=`${shown.length}/${all.length}`;const box=$('#watchlist-rows');if(!shown.length){box.innerHTML=watchGroup==='自选'?'<div class="no-results">暂无自选品种，点击右上角 ＋ 搜索添加，或点击各行 ⇄ 移入</div>':'<div class="no-results">当前分组暂无品种，可将其他品种拖至此标签或右键移入</div>';renderWatchDetail();scheduleSyncLiveStream();return;}box.innerHTML=shown.map(a=>{const pTxt=Number.isFinite(a.price)?formatPrice(a,a.price):'';return `<div class="watch-row ${a.id===activeConfig().assetId?'active':''}" role="button" tabindex="0" data-watch-id="${escapeHTML(a.id)}" data-select-asset="${escapeHTML(a.id)}" title="长按拖动排序或拖到上方分组标签 · 右键打开菜单 · 点击查看 ${escapeHTML(a.name)}"><span class="watch-asset">${assetIcon(a)}<span><strong>${escapeHTML(shortSymbol(a.symbol))}</strong><small class="watch-sub-name">${escapeHTML(a.name)}</small></span></span><span class="watch-price" data-price-text="${escapeHTML(pTxt)}">${pTxt?renderWatchPriceHTML(a):''}</span><span class="watch-change ${Number.isFinite(a.change)?tone(a.change):''}">${tvWatchChange(a.change)}</span><button type="button" class="watch-del-btn" data-watch-del="${escapeHTML(a.id)}" title="从自选移除 ${escapeHTML(shortSymbol(a.symbol))}" aria-label="移除">${icon('trash')}</button></div>`;}).join('');renderWatchDetail();scheduleSyncLiveStream();}
 function renderSourceChoices(c){
   const sources=[...MARKET_SOURCES],id=c.source||'auto';
   if(!sources.some(s=>s.id===id))sources.push({id,name:`${id}（不可用）`});
-  $('#active-source').innerHTML=sources.map(s=>`<option value="${escapeHTML(s.id)}">${escapeHTML(s.name)}</option>`).join('');
+  $('#active-source').innerHTML=sources.map(s=>{const mapping=assetById(c.assetId).sources?.find(m=>m.id===s.id);return `<option value="${escapeHTML(s.id)}">${escapeHTML(s.name)}${mapping?.proxy?' · 代理 '+escapeHTML(mapping.symbol):''}</option>`;}).join('');
 }
 function supportedTimeframes(c){
   const mappings=assetById(c.assetId).sources;if(!Array.isArray(mappings))return [...TIMEFRAMES];
   const source=c.source||'auto',valid=mappings.filter(s=>source==='auto'?!s.proxy:s.id===source);
-  return [...TIMEFRAMES].filter(tf=>valid.some(s=>!s.timeframes||s.timeframes.includes(tf)));
+  return [...TIMEFRAMES].filter(tf=>valid.some(s=>sourceTimeframes(s).includes(tf)));
 }
+let timeframeSelection=0;
+const timeframePicker=mountTimeframePicker($('#timeframe-button'),{onSelect:async timeframe=>{
+  $('#timeframe-button').removeAttribute('aria-busy');
+  const sequence=++timeframeSelection,c=activeConfig(),asset=c.assetId,source=c.source||'auto',previous=c.timeframe;
+  if(timeframe===previous)return;
+  const sourceName=MARKET_SOURCES.find(s=>s.id===source)?.name||source;
+  if(!supportedTimeframes(c).includes(timeframe)){toast(unsupportedTimeframeMessage(sourceName,timeframe));return;}
+  const trigger=$('#timeframe-button');trigger.setAttribute('aria-busy','true');
+  toast(`正在加载 ${tfLabel(timeframe)}…`);
+  try{
+    // Commit only after real candles arrive; unavailable periods leave the chart intact.
+    const cached=getSnapshot(asset,timeframe,source);
+    if(!(navigator.onLine===false&&cached?.bars?.length))await fetchBars(asset,timeframe,{source,limit:1000});
+    if(sequence!==timeframeSelection||activeConfig()!==c||c.assetId!==asset||(c.source||'auto')!==source||c.timeframe!==previous)return;
+    c.timeframe=timeframe;dirty();renderCharts();
+  }catch(error){if(sequence===timeframeSelection&&activeConfig()===c)toast(error.message||'行情加载失败');}
+  finally{if(sequence===timeframeSelection)trigger.removeAttribute('aria-busy');}
+}});
 function updateControls(clearRange=false){
   const c=activeConfig();renderSourceChoices(c);$('#active-source').value=c.source||'auto';$('#active-symbol').textContent=assetById(c.assetId).symbol;
   const supported=supportedTimeframes(c);
-  $$('[data-timeframe]').forEach(b=>{b.classList.toggle('active',b.dataset.timeframe===c.timeframe);b.disabled=!supported.includes(b.dataset.timeframe);b.title=b.disabled?'此来源未配置该周期':'';});
+  timeframePicker.update(c.timeframe,supported);
   $('#indicator-toggle').classList.toggle('active',!!c.showMA);$('#indicator-toggle').setAttribute('aria-pressed',String(!!c.showMA));
   $('#layout-label').textContent=({1:'单图',2:'双图',4:'四图'}[visibleIndices().length]);
   $('#sync-toggle').classList.toggle('active',state.sync);$('#sync-toggle').setAttribute('aria-pressed',String(state.sync));
-  const assets=visibleAssets();$('#ai-context-label').textContent=`基于当前 ${assets.length} 个市场 · ${c.timeframe.toUpperCase()}`;
+  const assets=visibleAssets();$('#ai-context-label').textContent=`基于当前 ${assets.length} 个市场 · ${tfLabel(c.timeframe)}`;
   $$('[data-workspace]').forEach(b=>{const active=b.dataset.workspace===state.workspace;b.classList.toggle('active',active&&b.classList.contains('workspace-tab'));b.classList.toggle('selected',active&&b.classList.contains('workspace-nav'));if(b.getAttribute('role')==='tab')b.setAttribute('aria-selected',String(active));});
   document.body.classList.toggle('compare-workspace',state.workspace==='compare');$('#compare-heading').hidden=state.workspace!=='compare';
   renderWatchlist();updateRangeControls(clearRange);
 }
-function cardMarkup(c,index){const a=assetById(c.assetId);const comparisons=c.comparisons.map(assetById);return `<article class="chart-card ${index===state.active?'selected':''}" data-chart-index="${index}" aria-label="${escapeHTML(a.name)}图表${index===state.active?'，活动图':''}"><header class="chart-card-head">${assetIcon(a)}<button class="asset-title" data-card-symbol="${index}" title="更换品种"><strong>${escapeHTML(a.name)}<span class="muted"> / ${escapeHTML(a.symbol)}</span></strong><small>${escapeHTML(a.market)} · ${escapeHTML(a.exchange)}</small></button><div class="chart-head-right"><span class="chart-period">${c.timeframe.toUpperCase()}</span><button class="icon-button" data-card-compare="${index}" aria-label="为${escapeHTML(a.name)}添加比较" title="添加比较">${icon('pluscircle')}</button><button class="icon-button" data-focus-chart="${index}" aria-label="聚焦${escapeHTML(a.name)}图表" title="聚焦图表">${icon('expand')}</button></div></header><div class="chart-quote"><strong>${formatPrice(a,a.price)}</strong><span class="${tone(a.change)}">${sign(a.change)}</span><span class="source-label">等待行情</span></div>${comparisons.length||state.workspace==='compare'?`<div class="comparison-legend"><span class="legend-chip" style="--legend-color:${a.color}"><i></i>${escapeHTML(a.symbol)}</span>${comparisons.map(x=>`<span class="legend-chip" style="--legend-color:${x.color}"><i></i>${escapeHTML(x.symbol)}<button data-remove-comparison="${x.id}" data-card="${index}" aria-label="移除 ${escapeHTML(x.name)} 比较">×</button></span>`).join('')}<span class="legend-note">叠加线按可见首点相对变化缩放</span></div>`:''}<button class="card-data-detail" data-card-source="${index}">正在请求真实行情</button><div class="chart-surface" id="chart-surface-${index}"></div><button class="history-load-button" data-load-history="${index}">加载更早历史</button><button class="range-ai-button" data-range-ai="${index}">AI 区间分析</button><div class="chart-feed-message" data-feed-index="${index}">加载行情…</div></article>`;}
-const intervalFromVela=value=>({'1':'1m','5':'5m','30':'30m','15':'15m','60':'1h','240':'4h','1D':'1d','D':'1d','1W':'1w','W':'1w'}[value]||value);
+function cardMarkup(c,index){const a=assetById(c.assetId);const comparisons=c.comparisons.map(assetById);return `<article class="chart-card ${index===state.active?'selected':''}" data-chart-index="${index}" aria-label="${escapeHTML(a.name)}图表${index===state.active?'，活动图':''}"><div class="chart-surface" id="chart-surface-${index}"></div><div class="chart-tv-overlay"><div class="chart-tv-row1"><header class="chart-card-head">${assetIcon(a)}<button class="asset-title" data-card-symbol="${index}" title="更换品种"><strong>${escapeHTML(a.name)}<span class="muted"> / ${escapeHTML(a.symbol)}</span></strong><small>${escapeHTML(a.market)} · ${escapeHTML(a.exchange)}</small></button><span class="chart-period">${tfLabel(c.timeframe)}</span><button type="button" class="chart-more-btn" data-chart-more="${index}" title="更多操作：添加警报 / 添加到自选表 / 笔记" aria-label="更多操作">···</button><div class="chart-quote"><strong>${formatPrice(a,a.price)}</strong><span class="${tone(a.change)}">${sign(a.change)}</span><span class="source-label">等待行情</span></div><div class="chart-ohlcv" data-chart-ohlcv="${index}"></div></header><div class="chart-head-right"><button class="icon-button" data-card-compare="${index}" aria-label="为${escapeHTML(a.name)}添加比较" title="添加比较">${icon('pluscircle')}</button><button class="icon-button" data-focus-chart="${index}" aria-label="聚焦${escapeHTML(a.name)}图表" title="聚焦图表">${icon('expand')}</button></div></div><button class="card-data-detail" data-card-source="${index}">正在请求真实行情</button>${comparisons.length||state.workspace==='compare'?`<div class="comparison-legend"><span class="legend-chip" style="--legend-color:${a.color}"><i></i>${escapeHTML(a.symbol)}</span>${comparisons.map(x=>`<span class="legend-chip" style="--legend-color:${x.color}"><i></i>${escapeHTML(x.symbol)}<button data-remove-comparison="${x.id}" data-card="${index}" aria-label="移除 ${escapeHTML(x.name)} 比较">×</button></span>`).join('')}<span class="legend-note">叠加线按可见首点相对变化缩放</span></div>`:''}</div><div class="chart-bottom-actions"><button class="history-load-button" data-load-history="${index}">加载更早历史</button><button class="range-ai-button" data-range-ai="${index}">AI 区间分析</button></div><div class="chart-feed-message" data-feed-index="${index}">加载行情…</div></article>`;}
+const intervalFromVela=timeframeFromVela;
 async function loadProviderBars(asset,tf,range={},source='auto'){
   const result=await fetchBars(asset,intervalFromVela(tf),{source,limit:Math.min(1000,range.limit||1000),from:range.from?range.from/1000:undefined,to:range.to?range.to/1000:undefined});
   return {...result,bars:result.bars.filter(b=>(range.from==null||b.time*1000>=range.from)&&(range.to==null||b.time*1000<range.to))};
@@ -183,26 +613,168 @@ function updateCardFeed(index,c){
   const detail=$('.card-data-detail',card);detail.textContent=r?.source?`${r.source.symbol} · ${r.error?'刷新失败 · 历史缓存':r.delay?.label||'延迟未知'} · ${formatTime(r.asOf)}`:(r?.error||'正在请求真实行情');detail.title=[r?.source?.name,...(r?.warnings||[]),r?.error].filter(Boolean).join('；');
   updateComparisonStatus(index,c);
   const msg=$('.chart-feed-message',card);msg.hidden=Boolean(r?.bars?.length);if(!msg.hidden)msg.innerHTML=r?.error?`${escapeHTML(r.error)}<button data-retry-feed="${index}">重试</button>`:'加载真实行情…';
+  if(!chartHoverTime.has(index))updateChartOHLCV(index,null);
+  if(index===state.active)renderWatchDetail();
 }
 async function loadChartData(index,instance,c,force=false){
-  if(!instance||instance.loadingData)return;instance.loadingData=true;
+  if(!instance||instance.loadingData)return;instance.loadingData=true;chartBusyCount++;
   try{
     const results=await Promise.allSettled([fetchBars(c.assetId,c.timeframe,{source:c.source||'auto',force}),...c.comparisons.map(id=>fetchBars(id,c.timeframe,{source:comparisonSource(id),force}))]);
     if(instance.destroyed||chartInstances[index]!==instance)return;
     const main=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
-    if(main?.bars?.length){instance.update({bars:main.bars,sourceData:main,comparisons:c.comparisons.map(id=>comparisonSeries(id,c.timeframe))});}
-    updateCardFeed(index,c);updateRangeControls();renderRibbon();renderWatchlist();if(bottomTab==='sources')renderBottom();
+    if(main?.bars?.length){
+      const curA=assetById(c.assetId),lastBar=main.bars.at(-1);
+      if(curA&&Number.isFinite(curA.price)&&Number.isFinite(curA.quoteTime)&&curA.quoteTime>=lastBar.time&&curA.price!==lastBar.close){
+        applyLiveQuote(c.assetId,{price:curA.price,change:curA.quoteChange,changePercent:curA.change,time:curA.quoteTime},curA.quoteSource||'');
+      }
+      instance.update({bars:main.bars,sourceData:main,comparisons:c.comparisons.map(id=>comparisonSeries(id,c.timeframe))});
+    }
+    updateCardFeed(index,c);updateRangeControls();if($('#watchlist-rows .watch-row'))updateWatchlistQuotesInPlace();else{renderRibbon();renderWatchlist();}if(bottomTab==='sources')renderBottom();
     const failures=results.filter(r=>r.status==='rejected');$('.watchlist-foot>span:nth-child(2)').textContent=failures.length?'部分来源请求失败 · 查看数据来源':'真实报价 · 延迟依来源';
-  }finally{instance.loadingData=false;}
+  }finally{instance.loadingData=false;chartBusyCount=Math.max(0,chartBusyCount-1);}
 }
 async function refreshMarket(force=false){await Promise.allSettled(visibleIndices().map(index=>loadChartData(index,chartInstances[index],{...configs()[index],comparisons:[...configs()[index].comparisons]},force)));}
-async function refreshWatchlist(){await Promise.allSettled(ASSETS.filter(a=>!a.unavailable).map(a=>fetchBars(a.id,'1d',{limit:64})));renderRibbon();renderWatchlist();}
+function binanceSpotSymbol(a){const s=a?.sources?.find(x=>x.id==='binance')?.symbol;if(s)return s;if(a?.exchange==='BINANCE'&&/^[A-Z0-9]{4,30}$/.test(String(a.symbol||''))&&/(?:USDT|USDC|BTC)$/.test(String(a.symbol||'')))return String(a.symbol);return null;}
+const liveWatchTicks=new Map();
+function updateWatchlistQuotesInPlace(dirs){
+  const box=$('#watchlist-rows');
+  if(box){
+    for(const row of box.querySelectorAll('.watch-row[data-select-asset]')){
+      const aid=row.dataset.watchId||row.dataset.selectAsset;
+      const a=ASSETS.find(x=>x.id===aid);if(!a)continue;
+      const pEl=$('.watch-price',row),cEl=$('.watch-change',row);
+      if(pEl){
+        const prevText=pEl.dataset.priceText||pEl.textContent||'';
+        const nextText=Number.isFinite(a.price)?formatPrice(a,a.price):'';
+        if(nextText&&nextText!==prevText){
+          if(prevText){
+            let i=0;const minLen=Math.min(prevText.length,nextText.length);
+            while(i<minLen&&prevText[i]===nextText[i])i++;
+            if(i<nextText.length){
+              const prevNum=parseFloat(prevText.replace(/,/g,'')),nextNum=parseFloat(nextText.replace(/,/g,''));
+              const dir=dirs?.get(a.id)||(Number.isFinite(nextNum)&&Number.isFinite(prevNum)?(nextNum>=prevNum?1:-1):1);
+              liveWatchTicks.set(a.id,{text:nextText,idx:i,dir});
+              if(typeof watchPriceTicks!=='undefined')watchPriceTicks.set(a.id,{text:nextText,idx:i,dir});
+              pEl.innerHTML=`${escapeHTML(nextText.slice(0,i))}<span class="tick-tail ${dir>0?'tick-up':'tick-down'}">${escapeHTML(nextText.slice(i))}</span>`;
+            }else{pEl.textContent=nextText;}
+          }else{pEl.textContent=nextText;}
+          pEl.dataset.priceText=nextText;
+        }
+      }
+      if(cEl&&Number.isFinite(a.change)){cEl.textContent=(typeof tvWatchChange==='function'?tvWatchChange(a.change):sign(a.change));cEl.className=`watch-change ${tone(a.change)}`;}
+    }
+  }
+  for(const index of visibleIndices()){
+    const c=configs()[index],card=$(`[data-chart-index="${index}"]`);if(!c||!card)continue;
+    const a=assetById(c.assetId);
+    if(Number.isFinite(a?.price)){
+      const pEl=$('.chart-quote strong',card),cEl=$('.chart-quote>span',card);
+      if(pEl)pEl.textContent=formatPrice(a,a.price);
+      if(cEl&&Number.isFinite(a.change)){cEl.textContent=sign(a.change);cEl.className=tone(a.change);}
+    }
+    if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);
+    const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
+    if(snap?.source){const detail=$('.card-data-detail',card);if(detail)detail.textContent=`${snap.source.symbol} · ${snap.error?'刷新失败 · 历史缓存':snap.delay?.label||'延迟未知'} · ${formatTime(snap.asOf)}`;}
+  }
+  renderRibbon();
+  if(typeof renderWatchDetail==='function')renderWatchDetail();
+}
+function tvStreamSymbol(a){
+  const src=a?.sources?.find(s=>s.id==='tradingview')?.symbol;
+  if(src)return src.toUpperCase();
+  const sym=String(a?.symbol||'').trim().toUpperCase();
+  if(!sym)return null;
+  if(sym.includes(':'))return sym;
+  const exRaw=String(a?.exchange||'').trim().toUpperCase();
+  const generic=new Set(['','TRADINGVIEW','YAHOO','YAHOO FINANCE','BINANCE','EASTMONEY']);
+  if(generic.has(exRaw))return null;
+  const exMap={NYSEARCA:'AMEX',ARCA:'AMEX',NYSEMKT:'AMEX'};
+  return `${exMap[exRaw]||exRaw}:${sym}`;
+}
+function closeLiveStream(){liveStreamConnected=false;liveStreamKey='';if(liveStream){try{liveStream.close();}catch{}liveStream=null;}}
+function flushLiveTicks(){
+  tickFlushTimer=null;
+  if(!pendingTickIds.size)return;
+  const ids=new Set(pendingTickIds),dirs=new Map(pendingTickDirs);
+  pendingTickIds.clear();pendingTickDirs.clear();
+  if(typeof draggingWatchId==='undefined'||!draggingWatchId)updateWatchlistQuotesInPlace(dirs);
+  for(const index of visibleIndices()){
+    const c=configs()[index],inst=chartInstances[index];
+    if(!c||!inst||inst.loadingData||!ids.has(c.assetId))continue;
+    const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
+    if(snap?.bars?.length){updateCardFeed(index,c);inst.applyLiveBar?.(snap.bars.at(-1));if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);}
+  }
+}
+function syncLiveStream(force=false){
+  if(document.visibilityState!=='visible'){closeLiveStream();return;}
+  const pool=[...orderedWatchItems(watchGroup),...visibleAssets(),...ASSETS.filter(a=>!a.unavailable).slice(0,12)];
+  const nextBN=new Map(),nextTV=new Map(),seen=new Set();
+  for(const a of pool){
+    if(!a||a.unavailable||seen.has(a.id))continue;seen.add(a.id);
+    const bn=binanceSpotSymbol(a);
+    if(bn){if(!nextBN.has(bn))nextBN.set(bn,[]);nextBN.get(bn).push(a);}
+    const tv=a.sources?.find(s=>s.id==='tradingview'&&!s.proxy)?.symbol;
+    if(tv){if(!nextTV.has(tv))nextTV.set(tv,[]);nextTV.get(tv).push(a);}
+  }
+  streamBNMap=nextBN;streamTVMap=nextTV;
+  const tvKeys=[...nextTV.keys()].slice(0,80),bnKeys=[...nextBN.keys()].slice(0,80);
+  if(!tvKeys.length&&!bnKeys.length){closeLiveStream();return;}
+  const key=`${tvKeys.join(',')}|${bnKeys.join(',')}`;
+  if(!force&&liveStream&&liveStreamKey===key)return;
+  closeLiveStream();liveStreamKey=key;
+  const qs=new URLSearchParams();
+  if(tvKeys.length)qs.set('tv',tvKeys.join(','));
+  if(bnKeys.length)qs.set('bn',bnKeys.join(','));
+  const es=new EventSource(`/api/market/stream?${qs}`);
+  liveStream=es;
+  es.onopen=()=>{if(liveStream===es)liveStreamConnected=false;};
+  es.onerror=()=>{if(liveStream===es)liveStreamConnected=false;};
+  es.addEventListener('tick',ev=>{
+    if(liveStream!==es)return;
+    liveStreamConnected=true;lastLiveTick=Date.now();
+    let q;try{q=JSON.parse(ev.data);}catch{return;}
+    const targets=q.provider==='binance'?streamBNMap.get(q.symbol):streamTVMap.get(q.symbol);
+    if(!targets?.length)return;
+    const label=q.provider==='binance'?'Binance':'TradingView';
+    for(const a of targets){
+      const res=applyLiveQuote(a.id,q,label);
+      if(res.changed||res.barChanged){pendingTickIds.add(a.id);if(res.dir)pendingTickDirs.set(a.id,res.dir);}
+    }
+    if(pendingTickIds.size&&!tickFlushTimer)tickFlushTimer=setTimeout(flushLiveTicks,120);
+  });
+}
+function scheduleSyncLiveStream(){clearTimeout(liveStreamSyncTimer);liveStreamSyncTimer=setTimeout(()=>syncLiveStream(),120);}
+async function pollLiveCryptoQuotes(){
+  if(liveStreamConnected&&Date.now()-lastLiveTick<10000||liveQuoteBusy||document.visibilityState!=='visible'||(typeof draggingWatchId!=='undefined'&&draggingWatchId))return;
+  const candidates=[...orderedWatchItems(watchGroup),...visibleAssets(),...ASSETS.filter(a=>!a.unavailable).slice(0,12)];
+  const bySym=new Map();
+  for(const a of candidates){const sym=binanceSpotSymbol(a);if(sym){if(!bySym.has(sym))bySym.set(sym,[]);if(!bySym.get(sym).some(x=>x.id===a.id))bySym.get(sym).push(a);}}
+  if(!bySym.size)return;
+  liveQuoteBusy=true;
+  try{
+    const r=await fetch(`/api/market/quotes?binance=${encodeURIComponent([...bySym.keys()].join(','))}`,{signal:AbortSignal.timeout(8000)});
+    const data=await r.json();if(!r.ok||!data.ok||!data.quotes)return;
+    const dirs=new Map(),changedIds=new Set();
+    for(const [sym,q] of Object.entries(data.quotes)){
+      for(const a of (bySym.get(sym)||[])){const res=applyLiveQuote(a.id,q,'Binance');if(res.changed||res.barChanged){changedIds.add(a.id);if(res.dir)dirs.set(a.id,res.dir);}}
+    }
+    if(changedIds.size){
+      updateWatchlistQuotesInPlace(dirs);
+      for(const index of visibleIndices()){
+        const c=configs()[index],inst=chartInstances[index];
+        if(!c||!inst||inst.loadingData||!changedIds.has(c.assetId))continue;
+        const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
+        if(snap?.bars?.length){updateCardFeed(index,c);inst.applyLiveBar?.(snap.bars.at(-1));if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);}
+      }
+    }
+  }catch{}finally{liveQuoteBusy=false;}
+}
+async function refreshWatchlist(force=false){const gen=++watchRefreshGen;const list=orderedWatchItems(watchGroup==='all'?'all':watchGroup).slice(0,24);const now=Date.now();const due=list.filter(a=>{if(force)return true;if(binanceSpotSymbol(a)&&Number.isFinite(a.quoteTime)&&now-a.quoteTime*1000<15000)return false;const snap=getSnapshot(a.id,'1d');if(snap&&!snap.error&&now-(snap.receivedAt||0)<15000)return false;return true;});for(let i=0;i<due.length;i+=4){if(gen!==watchRefreshGen)return;while(chartBusyCount>0){await new Promise(r=>setTimeout(r,400));if(gen!==watchRefreshGen)return;}await Promise.allSettled(due.slice(i,i+4).map(a=>fetchBars(a.id,'1d',{limit:24})));if(gen!==watchRefreshGen)return;if($('#watchlist-rows .watch-row'))updateWatchlistQuotesInPlace();else{renderRibbon();renderWatchlist();}}}
 function renderCharts(){
   if(!state.nativeStates||typeof state.nativeStates!=='object'||Array.isArray(state.nativeStates))state.nativeStates={};
   // Each outgoing instance saves through the key captured when it was created;
   // the outer workspace/asset may already have changed before this rebuild.
   chartInstances.forEach(c=>{c.flushState?.();c.destroy();});chartInstances=[];
-  for(const c of configs()){const supported=supportedTimeframes(c);if(supported.length&&!supported.includes(c.timeframe))c.timeframe=supported[0];}
   const indices=visibleIndices(),count=indices.length;if(!indices.includes(state.active))state.active=indices[0];
   $('#chart-grid').className=`chart-grid layout-${count}`;
   $('#chart-grid').innerHTML=indices.map(index=>cardMarkup(configs()[index],index)).join('');
@@ -210,7 +782,19 @@ function renderCharts(){
     const c=configs()[index],key=drawingKey(index),workspaceName=state.workspace;
     const scope=drawingScope(c.assetId,c.timeframe,c.source||'auto');
     if(personalSync)state.drawings[key]=personalSync.drawings(scope);
-    const storedNative=state.nativeStates[key];
+    const indicatorKey=`${c.assetId}:${c.source||'auto'}`;
+    state.indicatorStates ||= {};
+    if(!state.indicatorStates[indicatorKey]){
+      const legacy=Object.entries(state.nativeStates).filter(([k])=>k.split(':')[2]===c.assetId&&k.split(':').slice(4).join(':')===(c.source||'auto')).map(([,v])=>v.workspace?.charts?.[0]?.indicators).filter(Boolean);
+      if(legacy.length){const merged={manifest:[],natives:[]};for(const ledger of legacy)for(const kind of ['manifest','natives'])for(const entry of ledger[kind]||[])if(!merged[kind].some(e=>stableJSON(e)===stableJSON(entry)))merged[kind].push(entry);state.indicatorStates[indicatorKey]=merged;}
+    }
+    let storedNative=state.nativeStates[key];
+    const sharedIndicators=state.indicatorStates[indicatorKey];
+    if(sharedIndicators){
+      storedNative=structuredClone(storedNative||Object.values(state.nativeStates).find(v=>v.workspace?.charts?.length)||{workspace:{version:1,charts:[{}]}});
+      if(!state.nativeStates[key]){delete storedNative.visibleRange;delete storedNative.viewport;}
+      storedNative.workspace.charts[0].indicators=structuredClone(sharedIndicators);
+    }
     const nativeState=storedNative?.workspace?.charts?.length?JSON.parse(JSON.stringify(storedNative)):null;
     // The drawing callback writes this document synchronously. Prefer it when
     // migrating an older save whose debounced native snapshot lagged behind.
@@ -219,18 +803,21 @@ function renderCharts(){
     const saveNative=(snapshot,{notify=true}={})=>{
       const changed=JSON.stringify(state.nativeStates[key])!==JSON.stringify(snapshot);
       state.nativeStates[key]=snapshot;
+      const ledger=snapshot?.workspace?.charts?.[0]?.indicators;if(ledger)state.indicatorStates[indicatorKey]=structuredClone(ledger);
       const drawingDocument=snapshot?.workspace?.charts?.[0]?.drawings;
       if(drawingDocument)state.drawings[key]=drawingDocument;
       if(changed&&notify)dirty();
     };
     const instance=new ChartSurface($(`#chart-surface-${index}`),{asset:assetById(c.assetId),bars:getBars(c.assetId,c.timeframe,c.source||'auto'),sourceData:getSnapshot(c.assetId,c.timeframe,c.source||'auto'),loadBars:(id,tf,range)=>loadProviderBars(id,tf,range,id===c.assetId?(c.source||'auto'):comparisonSource(id)),comparisons:c.comparisons.map(id=>comparisonSeries(id,c.timeframe)),mode:state.workspace==='compare'?'compare':'candles',timeframe:c.timeframe,tool:index===state.active?tool:'cursor',magnet,showMA:c.showMA,nativeState,
-      onCrosshair:(x,point)=>{if(state.sync)chartInstances.forEach((other,i)=>{if(i!==index){if(other.setCrosshairTime&&point?.time!=null)other.setCrosshairTime(point.time);else if(x===null)other.setCrosshair(null);else other.setCrosshair(x);}});},
+      onCrosshair:(x,point)=>{const t=point?.time??null;if(t==null)chartHoverTime.delete(index);else chartHoverTime.set(index,t);updateChartOHLCV(index,t);if(state.sync)chartInstances.forEach((other,i)=>{if(i!==index){if(t==null)chartHoverTime.delete(i);else chartHoverTime.set(i,t);updateChartOHLCV(i,t);if(other.setCrosshairTime&&t!=null)other.setCrosshairTime(t);else if(x===null)other.setCrosshair(null);else other.setCrosshair(x);}});},
       onDrawing:()=>{saveNative(instance.getNativeState(),{notify:false});const document=instance.getDrawings();state.drawings[key]=document;if(personalSync&&!applyingShared){void personalSync.setDrawings(scope,document,{previous:instance.syncDocument,baseRevs:instance.syncRevs}).catch(e=>toast(e.message));instance.syncDocument=structuredClone(document);sharedPending=true;if(!pointerBusy)queueMicrotask(applyShared);}dirty();},
       onStateChange:saveNative,
       onComparisonChange:()=>{if(workspaceName===state.workspace)updateComparisonStatus(index,c);},
       onViewportChange:()=>{if(workspaceName===state.workspace){maybeLoadHistory(index,instance,c);if(index===state.active)updateRangeControls(true);updateComparisonStatus(index,c);}},
-      onReady:()=>{installChartAlerts(instance,c);installRangeAI(instance,c);},
-      onSelect:()=>{}, onToolChange:name=>{if(workspaceName===state.workspace&&index===state.active){tool=name;$('#tool-hint').textContent=name==='cursor'?'滚轮缩放 · 拖动平移':(TOOL_CATALOG.find(t=>t.type===name)?.labelZh||name);}}
+      onReady:()=>{instance.syncDocument=instance.getDrawings();instance.syncRevs=personalSync?.revisions(scope);installChartAlerts(instance,c);installRangeAI(instance,c);installTVPriceAxisAlert(instance,index);},
+      onFavoritesChange:favs=>chartInstances.forEach(other=>other?.syncFavoritesFromStorage?.(favs)),
+      onHideDrawingsChange:(hidden,count)=>toast(count?(hidden?`已隐藏全部绘图 (${count})`:'已显示全部绘图'):(hidden?'已开启隐藏绘图（当前图表暂无绘图）':'已关闭隐藏绘图')),
+      onSelect:drawing=>{if(drawing?.type==='ainews')openNewsEvent(drawing.props?.event);else if(drawing?.type==='airange'&&!aiResearch?.busy){showResearchTab('ai');ensurePanel('ai');let context;try{context=rangeResearchContext({asset:assetById(c.assetId),timeframe:c.timeframe,bars:instance.options.bars,sourceData:instance.options.sourceData,anchors:drawing.anchors,drawingId:drawing.id,comparisons:instance.options.comparisons});context.drawingScope=instance.sharedScope;}catch{}try{if(drawing.props?.aiResearch)aiResearch?.showResult(drawing.props.aiResearch,context);else if(context)aiResearch?.prepareSelection(context);}catch(e){toast(e.message);}}}, onToolChange:name=>{if(workspaceName===state.workspace&&index===state.active){tool=name;$('#tool-hint').textContent=name==='cursor'?'滚轮缩放 · 拖动平移':(TOOL_CATALOG.find(t=>t.type===name)?.labelZh||name);}}
     });
     // A complete Vela state already owns drawings, native studies and viewport.
     if(!nativeState)instance.setDrawings(state.drawings[key]||[]);instance.sharedScope=scope;instance.sharedKey=key;instance.syncDocument=instance.getDrawings();instance.syncRevs=personalSync?.revisions(scope);chartInstances[index]=instance;
@@ -251,10 +838,11 @@ function renderCharts(){
   if(state.workspace==='compare'&&!state.nativeStates[drawingKey(0)])$('[data-range="ALL"]').classList.add('active');
   workspaceLayout?.onChartsRendered({workspace:state.workspace,indices});
   updateNativeToolbar();
+  scheduleSyncLiveStream();
 }
-function updateNativeToolbar(){chartInstances.forEach((chart,index)=>chart.setToolbarVisible?.(index===state.active&&(!workspaceLayout||workspaceLayout.getState().layouts[state.workspace].panels.drawingToolbar)));}
+function updateNativeToolbar(){chartInstances.forEach((chart,index)=>chart.setToolbarVisible?.(index===state.active&&(document.body.classList.contains('tv-mobile')?mobileDrawOpen:(!workspaceLayout||workspaceLayout.getState().layouts[state.workspace].panels.drawingToolbar))));}
 function selectChart(index){if(index===state.active)return;chartInstances[state.active]?.cancelDrawing?.();state.active=index;$$('[data-chart-index]').forEach(el=>{const i=Number(el.dataset.chartIndex);el.classList.toggle('selected',i===index);el.setAttribute('aria-label',`${assetById(configs()[i].assetId).name}图表${i===index?'，活动图':''}`);});chartInstances.forEach((c,i)=>c.update({tool:i===index?tool:'cursor'}));updateControls(true);updateNativeToolbar();dirty();}
-function selectAsset(id){const c=activeConfig(),asset=assetById(id);if(c.source!=='auto'&&!asset.sources?.some(s=>s.id===c.source))c.source='auto';c.assetId=id;c.comparisons=c.comparisons.filter(x=>x!==id);dirty();renderCharts();closeDialog('symbol-dialog');}
+function selectAsset(id){const c=activeConfig(),asset=assetById(id);if(c.source!=='auto'&&!asset.sources?.some(s=>s.id===c.source))c.source='auto';c.assetId=id;c.comparisons=c.comparisons.filter(x=>x!==id);dirty();renderCharts();closeDialog('symbol-dialog');if(document.body.classList.contains('tv-mobile'))setMobileTab('chart');}
 function switchWorkspace(name){focusIndex=null;state.workspace=name;state.active=0;setTool('cursor');renderCharts();dirty();}
 function toggleFocus(index){if(state.workspace!=='global'||(focusIndex===null&&state.layout===1))return;focusIndex=focusIndex===null?index:null;state.active=index;renderCharts();}
 function setTool(name){tool=name;$$('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===tool));chartInstances.forEach((c,i)=>c.update({tool:i===state.active?tool:'cursor'}));$('#tool-hint').textContent=({cursor:'滚轮缩放 · 点击图表切换活动图',trend:'依次点击两个点绘制趋势线 · Esc 取消',horizontal:'点击价格位置绘制水平线 · Esc 取消',rect:'依次点击两个对角点绘制区域 · Esc 取消',measure:'依次点击起点与终点，测量涨跌幅'}[tool]||TOOL_CATALOG.find(t=>t.type===tool)?.labelZh||tool);}
@@ -273,7 +861,7 @@ async function chooseSearchAsset(result,{signal},comparison){
  if(result.provider!=='local'){
   await fetchBars(item.id,target.timeframe,{source:result.provider,limit:500});
   signal.throwIfAborted();if(!dialog.open||target!==activeConfig())return;
-  item=rememberSearchAsset(item);
+  item=rememberSearchAsset(item);const targetGroup=watchGroup!=='all'&&allWatchGroups().includes(watchGroup)?watchGroup:'自选';if(!watchAssetGroup[item.id]||!builtinWatchGroups().includes(item.market)||item.id.startsWith('sym_')){watchAssetGroup[item.id]=targetGroup;saveWatchAssetGroups();}for(const grp of new Set([targetGroup,'all'])){const cur=orderedWatchItems(grp).map(x=>x.id).filter(x=>x!==item.id);saveWatchOrder(grp,[item.id,...cur]);}toast(`已添加 ${item.name} 到「${targetGroup}」分组`);
  }
  signal.throwIfAborted();if(!dialog.open||target!==activeConfig())return;
  if(comparison){addComparisonAsset(item);return '已加入待叠加列表，点击应用保存。';}
@@ -331,7 +919,7 @@ async function runResearch(prompt){
     if(request!==researchRequest)return;
     currentResearch=generateResearch({assets,timeframe:context.timeframe,snapshots:Object.fromEntries(data)});
     const r=currentResearch;
-    $('#ai-output').innerHTML=`<article class="research-result"><div class="research-context">${escapeHTML(context.assets.map(a=>a.symbol).join(' · '))} / ${context.timeframe.toUpperCase()}</div><h3>${escapeHTML(r.title)}</h3><p>${escapeHTML(r.summary)}</p>${r.sections.map(s=>`<h4>${escapeHTML(s.heading)}</h4><p>${escapeHTML(s.text)}</p>`).join('')}<div class="research-source">${r.sources.map(s=>`<b>${escapeHTML(s.label)}</b> · ${escapeHTML(s.detail)}`).join('<br>')}</div><button class="research-save" id="save-research">${icon('book')}保存到研究笔记</button></article>`;
+    $('#ai-output').innerHTML=`<article class="research-result"><div class="research-context">${escapeHTML(context.assets.map(a=>a.symbol).join(' · '))} / ${tfLabel(context.timeframe)}</div><h3>${escapeHTML(r.title)}</h3><p>${escapeHTML(r.summary)}</p>${r.sections.map(s=>`<h4>${escapeHTML(s.heading)}</h4><p>${escapeHTML(s.text)}</p>`).join('')}<div class="research-source">${r.sources.map(s=>`<b>${escapeHTML(s.label)}</b> · ${escapeHTML(s.detail)}`).join('<br>')}</div><button class="research-save" id="save-research">${icon('book')}保存到研究笔记</button></article>`;
   }catch(error){ $('#ai-output').innerHTML=`<div class="ai-question">${escapeHTML(prompt)}</div><p class="utility-copy">${escapeHTML(error.message)}</p><button class="secondary-button" id="retry-research">重新计算</button>`; }
   $('#send-research').disabled=false;
 }
@@ -362,14 +950,97 @@ function syncAlertDrawings(){
     if(Object.keys(patch).length)updateAlertDrawing(instance,d.id,patch);
   }
 }
-async function alertRequest(path='',method='GET',body){const response=await fetch(`/api/alerts${path}`,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error?.message||'告警请求失败');return data;}
+async function alertRequest(path='',method='GET',body){
+  const cfg=personalSync?.meta?.config;
+  const useRemote=cfg&&!cfg.session&&/^https?:\/\//i.test(cfg.url||'')&&cfg.token;
+  const url=useRemote?`${cfg.url}/api/alerts${path}`:`/api/alerts${path}`;
+  const headers={...(body?{'Content-Type':'application/json'}:{}),...(useRemote?{Authorization:`Bearer ${cfg.token}`}:{})};
+  const response=await fetch(url,{method,headers,body:body?JSON.stringify(body):undefined,credentials:useRemote?'omit':'same-origin'});
+  const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error?.message||'告警请求失败');return data;
+}
+function closeChartMoreMenu(){const m=$('#chart-tv-menu');if(m){m.hidden=true;delete m.dataset.chartIndex;m.querySelectorAll('.tv-submenu-wrap.open').forEach(el=>el.classList.remove('open'));}}
+function playAlertChime(){try{const Ctx=globalThis.AudioContext||globalThis.webkitAudioContext;if(!Ctx)return;const ctx=new Ctx(),now=ctx.currentTime;[880,1174.66].forEach((freq,idx)=>{const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='sine';osc.frequency.setValueAtTime(freq,now+idx*0.14);gain.gain.setValueAtTime(0.001,now+idx*0.14);gain.gain.exponentialRampToValueAtTime(0.11,now+idx*0.14+0.02);gain.gain.exponentialRampToValueAtTime(0.0001,now+idx*0.14+0.26);osc.connect(gain);gain.connect(ctx.destination);osc.start(now+idx*0.14);osc.stop(now+idx*0.14+0.28);});setTimeout(()=>{try{void ctx.close();}catch{}},900);}catch{}}
+function openChartMoreMenu(index,anchorEl){
+  const c=configs()[index]||activeConfig(),a=assetById(c?.assetId);if(!a)return;
+  let menu=$('#chart-tv-menu');
+  if(!menu){menu=document.createElement('div');menu.id='chart-tv-menu';menu.className='chart-tv-menu';menu.hidden=true;menu.setAttribute('role','menu');document.body.appendChild(menu);}
+  if(!menu.hidden&&Number(menu.dataset.chartIndex)===index){closeChartMoreMenu();return;}
+  const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto'),priceVal=snap?.quote?.price??a.price;
+  const code=shortSymbol(a.symbol),priceStr=formatPrice(a,priceVal),rawPrice=Number.isFinite(priceVal)?String(priceVal):'';
+  const curGroup=assetGroup(a),groups=orderedWatchTabKeys().filter(g=>g!=='all');
+  const activeAlerts=alertRecords.filter(r=>r.status==='active').length;
+  menu.dataset.chartIndex=String(index);
+  menu.innerHTML=`<button type="button" class="tv-menu-item" data-tv-add-alert="${index}"><span class="tv-menu-label">${icon('bell')}<span>以 ${escapeHTML(priceStr)} 在 ${escapeHTML(code)} 上添加警报…</span></span><kbd class="tv-menu-kbd">⌥A</kbd></button><button type="button" class="tv-menu-item" data-card-compare="${index}"><span class="tv-menu-label">${icon('pluscircle')}<span>在 ${escapeHTML(code)} 上叠加比较…</span></span></button><div class="tv-menu-sep"></div><button type="button" class="tv-menu-item" data-tv-copy-price="${escapeHTML(rawPrice)}"><span class="tv-menu-label"><span>复制价格 ${escapeHTML(priceStr)}</span></span></button><button type="button" class="tv-menu-item" data-tv-manage-alerts="1"><span class="tv-menu-label"><span>管理全部警报 (${activeAlerts})</span></span></button><div class="tv-menu-sep"></div><div class="tv-submenu-wrap"><button type="button" class="tv-menu-item" data-tv-sub-toggle="1"><span class="tv-menu-label">${icon('plus')}<span>添加 ${escapeHTML(code)} 到自选表</span></span><span class="tv-menu-kbd">▸</span></button><div class="tv-submenu">${groups.map(g=>`<button type="button" class="${'tv-menu-item '}${g===curGroup?'active':''}" data-tv-move-group="${escapeHTML(g)}" data-tv-asset-id="${escapeHTML(a.id)}"><span>${escapeHTML(g)}</span>${g===curGroup?'<span>✓</span>':''}</button>`).join('')}<div class="tv-menu-sep"></div><button type="button" class="tv-menu-item" data-tv-new-group="${escapeHTML(a.id)}"><span>＋ 新建分组并加入…</span></button></div></div><button type="button" class="tv-menu-item" data-tv-add-note="1"><span class="tv-menu-label">${icon('book')}<span>为 ${escapeHTML(code)} 添加文本笔记</span></span><kbd class="tv-menu-kbd">⌥N</kbd></button><div class="tv-menu-sep"></div><button type="button" class="tv-menu-item" data-tv-open-settings="1"><span class="tv-menu-label">${icon('settings')}<span>设置…</span></span></button>`;
+  menu.hidden=false;
+  const rect=anchorEl?.getBoundingClientRect?.();
+  const mw=menu.offsetWidth||260,mh=menu.offsetHeight||320;
+  const left=rect?Math.max(8,Math.min(rect.left,window.innerWidth-mw-8)):Math.max(8,window.innerWidth/2-mw/2);
+  const top=rect?(rect.bottom+4+mh<=window.innerHeight-8?rect.bottom+4:Math.max(8,rect.top-mh-4)):Math.max(8,window.innerHeight/2-mh/2);
+  menu.style.left=`${left}px`;menu.style.top=`${top}px`;
+  const sub=menu.querySelector('.tv-submenu');
+  if(sub)sub.classList.toggle('flip-left',left+mw+192>window.innerWidth-8);
+}
+async function createPriceAlertAt(index,value,condition='cross'){
+  const c=configs()[index]||activeConfig(),a=assetById(c?.assetId);
+  if(!a)throw Error('未找到当前品种');
+  if(!Number.isFinite(value)||value<=0)throw Error('请输入大于 0 的有效价格');
+  try{if(typeof Notification!=='undefined'&&Notification.permission==='default')void Notification.requestPermission().catch(()=>{});}catch{}
+  const response=await alertRequest('','POST',{asset:c.assetId,source:c.source||'auto',price:value,condition});
+  alertRecords=alertRecords.filter(r=>r.id!==response.record.id).concat(response.record);
+  const inst=chartInstances[index];
+  if(inst&&!inst.destroyed&&inst.chart?.drawings?.add){
+    const tMs=inst.bars?.at(-1)?.time||Date.now();
+    const beforeIds=new Set((inst.getDrawingList?.()||[]).map(x=>x.id));
+    const added=inst.chart.drawings.add('pricealert',{anchors:[{time:tMs,price:value}],props:{alertId:null,status:'未启用',condition}});
+    const afterList=inst.getDrawingList?.()||[];
+    const newId=typeof added==='string'?added:(added?.id||afterList.find(x=>!beforeIds.has(x.id)&&x.type==='pricealert')?.id||afterList.at(-1)?.id);
+    if(newId){updateAlertDrawing(inst,newId,{anchors:[{time:tMs,price:value}],props:{alertId:response.record.id,alertDrawingId:newId,status:'监测中',condition}});inst.flushState?.({notify:true});}
+  }
+  await pollAlerts();
+  return {record:response.record,code:shortSymbol(a.symbol),asset:a};
+}
+function openQuickAlertDialog(index=state.active,presetPrice=null){
+  const c=configs()[index]||activeConfig(),a=assetById(c?.assetId);if(!a)return;
+  const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto'),livePrice=snap?.quote?.price??a.price;
+  const hasPreset=Number.isFinite(presetPrice)&&presetPrice>0,targetPrice=hasPreset?presetPrice:livePrice;
+  const dec=a.decimals??2,initPrice=Number.isFinite(targetPrice)?Number(targetPrice.toFixed(dec)):'';
+  const defaultCond=(hasPreset&&Number.isFinite(livePrice)&&livePrice>0)?(targetPrice>livePrice*1.001?'above':targetPrice<livePrice*0.999?'below':'cross'):'cross';
+  const code=shortSymbol(a.symbol);
+  openUtility(`在 ${code} 上创建警报`,'TRADINGVIEW ALERT',`<div id="guanlan-add-alert-body"><div class="tv-alert-head"><div class="tv-alert-asset">${assetIcon(a)}<div><strong>${escapeHTML(code)}</strong><small>${escapeHTML(a.name)}</small></div></div><span class="tv-alert-live">现价 ${escapeHTML(formatPrice(a,livePrice))}</span></div><div class="tv-alert-row"><div><label class="field-label" for="quick-alert-cond">触发条件</label><select class="field-input" id="quick-alert-cond"><option value="cross">价格穿越</option><option value="above">上穿 / 达到或高于</option><option value="below">下穿 / 达到或低于</option></select></div><div><label class="field-label" for="quick-alert-price">目标价格</label><input class="field-input" id="quick-alert-price" type="number" step="any" value="${escapeHTML(String(initPrice))}" placeholder="输入目标价格"/></div></div><div class="alert-quick-pcts" id="quick-alert-pcts"><button type="button" data-alert-pct="-5">-5%</button><button type="button" data-alert-pct="-3">-3%</button><button type="button" data-alert-pct="-1">-1%</button><button type="button" data-alert-pct="0">现价</button><button type="button" data-alert-pct="1">+1%</button><button type="button" data-alert-pct="3">+3%</button><button type="button" data-alert-pct="5">+5%</button></div><div class="tv-alert-preview" id="tv-alert-preview"></div><p class="utility-copy" id="quick-alert-status" role="status"></p><div class="utility-actions"><button type="button" class="secondary-button" id="quick-alert-manage">查看全部警报</button><button type="button" class="primary-button tv-alert-submit" id="quick-alert-submit">创建并启用警报</button></div></div>`);
+  const priceEl=$('#quick-alert-price'),condEl=$('#quick-alert-cond'),previewEl=$('#tv-alert-preview'),statusEl=$('#quick-alert-status'),submitBtn=$('#quick-alert-submit');
+  condEl.value=defaultCond;
+  const syncPreview=()=>{if(!previewEl)return;const v=Number(priceEl.value),txt=({cross:'穿越',above:'达到或高于',below:'达到或低于'})[condEl.value]||'穿越';previewEl.innerHTML=Number.isFinite(v)&&v>0?`当 <b>${escapeHTML(code)}</b> ${escapeHTML(txt)} <b>${escapeHTML(formatPrice(a,v))}</b> 时声音并弹窗提示（本机每 10 秒监测 · 也可直接在图上拖动虚线改价）`:'请输入大于 0 的目标价格';};
+  syncPreview();
+  priceEl.addEventListener('input',syncPreview);
+  condEl.addEventListener('change',syncPreview);
+  priceEl.addEventListener('keydown',e=>{if(e.key==='Enter'&&!submitBtn.disabled){e.preventDefault();submitBtn.click();}});
+  $('#quick-alert-pcts')?.addEventListener('click',e=>{
+    const btn=e.target.closest('[data-alert-pct]');if(!btn||!Number.isFinite(livePrice))return;
+    const pct=Number(btn.dataset.alertPct),nextVal=livePrice*(1+pct/100);
+    priceEl.value=String(Number(nextVal.toFixed(dec)));
+    if(pct>0)condEl.value='above';else if(pct<0)condEl.value='below';else condEl.value='cross';
+    syncPreview();
+  });
+  $('#quick-alert-manage').onclick=()=>void openAlerts();
+  submitBtn.onclick=async()=>{
+    const value=Number(priceEl.value),condition=condEl.value;
+    if(!Number.isFinite(value)||value<=0){statusEl.textContent='请输入大于 0 的有效价格';priceEl.focus();return;}
+    submitBtn.disabled=true;statusEl.textContent='正在创建警报…';
+    try{
+      await createPriceAlertAt(index,value,condition);
+      if(submitBtn.isConnected)closeDialog('utility-dialog');
+      toast(`已为 ${code} 添加警报：${formatPrice(a,value)}`);
+    }catch(error){if(statusEl.isConnected)statusEl.textContent=error.message;submitBtn.disabled=false;}
+  };
+  setTimeout(()=>{priceEl?.focus();priceEl?.select?.();},20);
+}
 async function pollAlerts(){
   const sequence=++alertPollSequence;
-  try{const data=await alertRequest();if(sequence!==alertPollSequence)return false;alertRecords=data.records;alertEvents=data.events;alertServiceAvailable=true;alertServiceError='';alertMonitorRunning=data.monitor?.running!==false;$('#alert-count').textContent=alertRecords.filter(r=>r.status==='active').length;
-    if(seenAlerts)for(const event of alertEvents)if(!seenAlerts.has(event.id))toast(`${assetById(event.asset).name} 告警触发：${formatPrice(event.asset,event.price)} · ${formatTime(event.quoteTime)}`);
+  try{const data=await alertRequest();if(sequence!==alertPollSequence)return false;alertRecords=data.records;alertEvents=data.events;alertServiceAvailable=true;alertServiceError='';alertMonitorRunning=data.monitor?.running!==false;const activeCnt=alertRecords.filter(r=>r.status==='active').length;$('#alert-count').textContent=activeCnt;const tbBadge=$('#toolbar-alert-count');if(tbBadge){tbBadge.textContent=activeCnt;tbBadge.hidden=activeCnt<=0;}const mbBadge=$('#mobile-alert-badge');if(mbBadge){mbBadge.textContent=activeCnt;mbBadge.hidden=activeCnt<=0;}
+    if(seenAlerts)for(const event of alertEvents)if(!seenAlerts.has(event.id)){const msg=`${assetById(event.asset).name} 告警触发：${formatPrice(event.asset,event.price)} · ${formatTime(event.quoteTime)}`;toast(msg);playAlertChime();try{if(typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification('观澜价格警报触发',{body:msg});}catch{}}
     seenAlerts=new Set(alertEvents.map(e=>e.id));
-    syncAlertDrawings();return true;
-  }catch(error){if(sequence!==alertPollSequence)return false;alertServiceAvailable=false;alertServiceError=error.message;$('#alert-count').textContent='!';syncAlertDrawings();return false;}
+    syncAlertDrawings();if(document.body.dataset.mobileTab==='alerts'&&typeof renderMobileAlertsView==='function')renderMobileAlertsView();return true;
+  }catch(error){if(sequence!==alertPollSequence)return false;alertServiceAvailable=false;alertServiceError=error.message;$('#alert-count').textContent='!';const tbBadge=$('#toolbar-alert-count');if(tbBadge)tbBadge.hidden=true;const mbBadge=$('#mobile-alert-badge');if(mbBadge)mbBadge.hidden=true;syncAlertDrawings();if(document.body.dataset.mobileTab==='alerts'&&typeof renderMobileAlertsView==='function')renderMobileAlertsView();return false;}
 }
 function installChartAlerts(instance,config){
   const linked=new Map(),pending=new Map();instance.alertPendingEdits=pending;let placedAt=0;
@@ -404,7 +1075,7 @@ function installChartAlerts(instance,config){
   instance.unsubs.push(instance.chart.on('drawing:edited',edited));
   const reconcile=()=>{
     const present=new Set(instance.getDrawingList().map(d=>d.id));
-    for(const [id,rule]of linked)if(!present.has(id)){linked.delete(id);clearTimeout(pending.get(id)?.timer);pending.delete(id);void alertRequest(`/${rule}`,'PATCH',{status:'paused'}).then(pollAlerts).catch(e=>toast(e.message));}
+    for(const [id,rule]of linked)if(!present.has(id)){linked.delete(id);clearTimeout(pending.get(id)?.timer);pending.delete(id);if(alertRecords.some(r=>r.id===rule))void alertRequest(`/${rule}`,'PATCH',{status:'paused'}).then(pollAlerts).catch(e=>toast(e.message));}
   };
   instance.unsubs.push(instance.chart.on('drawing:removed',reconcile));
   instance.unsubs.push(instance.chart.on('drawing:history',()=>{reconcile();for(const d of instance.getDrawingList())edited({id:d.id});syncAlertDrawings();}));
@@ -412,7 +1083,7 @@ function installChartAlerts(instance,config){
 }
 async function configurePriceAlert(instance,d,config){
   const price=d.anchors[0]?.price;if(!Number.isFinite(price))return;
-  openUtility('价格告警','',`<p class="utility-copy">${escapeHTML(assetById(config.assetId).name)} · 本机服务运行时每 30 秒检查。使用启用后的新报价，触发一次后停止。行情延迟遵循数据源。</p><label class="field-label">价格</label><input class="field-input" id="rule-price" type="number" step="any" value="${price}"/><label class="field-label">条件</label><select class="field-input" id="rule-condition"><option value="cross">价格穿越</option><option value="above">达到或高于</option><option value="below">达到或低于</option></select><p class="utility-copy" id="rule-status"></p><div class="utility-actions"><button class="primary-button" id="activate-price-rule">启用告警</button></div>`);
+  openUtility('价格告警','',`<p class="utility-copy">${escapeHTML(assetById(config.assetId).name)} · 本机服务运行时每 10 秒检查。使用启用后的新报价，触发一次后停止。行情延迟遵循数据源。</p><label class="field-label">价格</label><input class="field-input" id="rule-price" type="number" step="any" value="${price}"/><label class="field-label">条件</label><select class="field-input" id="rule-condition"><option value="cross">价格穿越</option><option value="above">达到或高于</option><option value="below">达到或低于</option></select><p class="utility-copy" id="rule-status"></p><div class="utility-actions"><button class="primary-button" id="activate-price-rule">启用告警</button></div>`);
   const button=$('#activate-price-rule'),priceInput=$('#rule-price'),conditionInput=$('#rule-condition'),status=$('#rule-status'),dialog=$('#utility-dialog');
   let cancelled=false;const onClose=()=>{cancelled=true;};dialog.addEventListener('close',onClose,{once:true});
   button.onclick=async()=>{
@@ -441,13 +1112,14 @@ function editAlertRule(record){
     try{
       const response=await alertRequest(`/${record.id}`,'PATCH',{price,condition});
       alertRecords=alertRecords.map(item=>item.id===record.id?response.record:item);syncAlertDrawings();
-      if(button.isConnected)await openAlerts();toast('告警价格与条件已保存');
+      if(button.isConnected){if(document.body.classList.contains('tv-mobile')&&typeof renderMobileAlertsView==='function'){closeDialog('utility-dialog');renderMobileAlertsView();}else await openAlerts();}toast('告警价格与条件已保存');
     }catch(error){if(status.isConnected)status.textContent=error.message;button.disabled=false;}
   };
 }
 async function openAlerts(){
   await pollAlerts();const disabled=alertServiceAvailable?'':' disabled';
-  openUtility('价格告警','',`<p class="utility-copy">本机服务运行时每30秒检查；仅使用启用后的新报价。选择绘图工具“价格告警”，在图上点击价格可新建。关闭浏览器后服务仍可监测；停止本机服务则停止。</p>${alertServiceAvailable?'':`<p class="utility-copy" role="alert">无法连接告警服务：${escapeHTML(alertServiceError)}。下面只保留上次记录，当前状态未确认。</p>`}<div class="alert-log">${alertRecords.map(r=>`<div class="alert-record"><b>${escapeHTML(assetById(r.asset).name)} · ${formatPrice(r.asset,r.price)} · ${escapeHTML(alertRuleStatus(r,{available:alertServiceAvailable,running:alertMonitorRunning}))}</b><small>${escapeHTML(({cross:'价格穿越',above:'达到或高于',below:'达到或低于'})[r.condition]||'')} · ${escapeHTML((r.status==='active'?(r.error||r.waiting):'')||r.delayLabel||'')} · 最近检查 ${r.checkedAt?formatTime(r.checkedAt/1000):'—'}</small><button data-alert-action="edit" data-alert-id="${r.id}"${disabled}>修改价格/条件</button><button data-alert-action="${r.status==='active'?'pause':'resume'}" data-alert-id="${r.id}"${disabled}>${r.status==='active'?'暂停':'重新启用'}</button><button data-alert-action="delete" data-alert-id="${r.id}"${disabled}>删除</button></div>`).join('')||`<p>${alertServiceAvailable?'暂无告警。':'尚未读取到告警记录。'}</p>`}</div><div class="alert-log">${alertEvents.slice(0,20).map(e=>`<p>${escapeHTML(assetById(e.asset).name)} ${formatPrice(e.asset,e.price)}<small> · ${formatTime(e.quoteTime)} · ${escapeHTML(e.source||'')}</small></p>`).join('')}</div>`);
+  openUtility('价格告警','',`<p class="utility-copy">本机服务运行时每 10 秒检查；仅使用启用后的新报价。可点击下方按钮或菜单添加，也可使用绘图工具在图上点击创建。</p><div class="utility-actions" style="justify-content:flex-start;margin:0 0 12px"><button type="button" class="primary-button" id="alerts-new-btn">＋ 为当前品种新建警报</button></div>${alertServiceAvailable?'':`<p class="utility-copy" role="alert">无法连接告警服务：${escapeHTML(alertServiceError)}。下面只保留上次记录，当前状态未确认。</p>`}<div class="alert-log">${alertRecords.map(r=>`<div class="alert-record"><b>${escapeHTML(assetById(r.asset).name)} · ${formatPrice(r.asset,r.price)} · ${escapeHTML(alertRuleStatus(r,{available:alertServiceAvailable,running:alertMonitorRunning}))}</b><small>${escapeHTML(({cross:'价格穿越',above:'达到或高于',below:'达到或低于'})[r.condition]||'')} · ${escapeHTML((r.status==='active'?(r.error||r.waiting):'')||r.delayLabel||'')} · 最近检查 ${r.checkedAt?formatTime(r.checkedAt/1000):'—'}</small><button data-alert-action="edit" data-alert-id="${r.id}"${disabled}>修改价格/条件</button><button data-alert-action="${r.status==='active'?'pause':'resume'}" data-alert-id="${r.id}"${disabled}>${r.status==='active'?'暂停':'重新启用'}</button><button data-alert-action="delete" data-alert-id="${r.id}"${disabled}>删除</button></div>`).join('')||`<p>${alertServiceAvailable?'暂无告警。':'尚未读取到告警记录。'}</p>`}</div><div class="alert-log">${alertEvents.slice(0,20).map(e=>`<p>${escapeHTML(assetById(e.asset).name)} ${formatPrice(e.asset,e.price)}<small> · ${formatTime(e.quoteTime)} · ${escapeHTML(e.source||'')}</small></p>`).join('')}</div>`);
+  const newBtn=$('#alerts-new-btn');if(newBtn)newBtn.onclick=()=>openQuickAlertDialog(state.active);
   $$('[data-alert-action]').forEach(b=>b.onclick=async()=>{
     const action=b.dataset.alertAction,record=alertRecords.find(r=>r.id===b.dataset.alertId);
     if(action==='edit'){if(record)editAlertRule(record);return;}
@@ -504,25 +1176,59 @@ async function getAIContext({signal}={}){
   if(!observations.some(item=>item.bars?.length))throw new Error('当前图表没有可用真实行情，无法发起研究');
   return {capturedAt:new Date().toISOString(),timeZone:'Asia/Taipei',observations,sources:observations.map(o=>({label:o.source?.name||o.asset,symbol:o.source?.symbol||o.symbol,timeframe:o.timeframe,asOf:o.asOf,delay:o.delay?.label,error:o.error})),rules:'仅使用每个品种列出的真实K线。时间为UTC epoch秒；市场交易时段、报价币种及覆盖范围各异；缺失数据未填补。不得将K线开盘时间称为最新成交时间，不把tick量视为集中成交量。'};
 }
+function openNewsEvent(event){
+ if(!event)return;
+ const links=(event.sources||[]).filter(s=>validNewsURL(s.url));
+ openUtility(event.title||'相关消息','',`<p>${event.precision==='date'?`报道日期：${new Date(event.time*1000).toISOString().slice(0,10)}（时刻未知，按 UTC 零点定位）`:`报道发布时间：${escapeHTML(new Date(event.time*1000).toLocaleString('zh-CN',{timeZone:'Asia/Taipei'}))}（UTC+8）`}</p><p class="settings-hint">${event.timeBasis==='source-publication-field'?'发布时间已与原网页的发布字段核对，图上标记按该时间定位。':event.timeBasis==='model-extracted-publication'?'时间由 AI 从已打开的来源网页提取，可点击原文核对。':'时间取自新闻目录的发布时间，不代表事件发生或首次公开时间。'}</p><h4>来源标题</h4><p>${escapeHTML(links[0]?.title||'')}</p><h4>AI 分析</h4><p>${escapeHTML(event.description||'')}</p><p>${escapeHTML(event.relevance||'')}</p><h4>消息来源</h4>${links.map(s=>`<p><a href="${escapeHTML(validNewsURL(s.url))}" target="_blank" rel="noopener noreferrer">${escapeHTML(s.title)}</a><br><small>${escapeHTML(s.publisher||'')} · ${escapeHTML(s.precision==='date'?new Date(s.publishedAt*1000).toISOString().slice(0,10)+' · 时刻未知':new Date(s.publishedAt*1000).toLocaleString('zh-CN',{timeZone:'Asia/Taipei'})+' · UTC+8')}</small>${s.evidence==='article-body'?`<br><small>原文已读取 · ${escapeHTML((s.publicationEvidence||[]).map(v=>v.field+' = '+v.raw).join('；'))}${s.bodyTruncated?' · 正文过长，分析使用前段内容':''}</small><blockquote>${escapeHTML(s.excerpt||'')}</blockquote>`:''}</p>`).join('')}`);
+}
+async function saveRangeAnnotations(result){
+ if(!result.selection||!result.scope||!result.drawingId)return;
+ await personalSync.flush();
+ const doc=personalSync.drawings(result.scope),updates=rangeAnnotationUpdates(doc,result,globalThis.Vela.createDrawing);
+ const prior=personalSync.drawings(result.scope),byId=new Map(prior.drawings.map(d=>[d.id,d]));for(const d of updates)byId.set(d.id,d);await personalSync.setDrawings(result.scope,{version:1,drawings:[...byId.values()]},{previous:prior});
+ applyShared();if(!await persist(true))throw Error('分析已完成，但保存标记失败');
+}
 async function saveAIResearch(result){
-  await saveSharedNote({...result,title:result.question.slice(0,80),symbols:result.sources.map(s=>s.symbol||s.label).join(' / '),time:new Date(result.generatedAt).toLocaleString('zh-CN',{timeZone:'Asia/Taipei'}),kind:'ai-generated'});
+  await saveSharedNote({...result,body:[result.body,...(result.events||[]).map(e=>`${e.title}\n${e.sources.map(s=>`${s.publisher} · ${s.title}\n${s.url}`).join('\n')}`)].join('\n\n'),title:result.question.slice(0,80),symbols:result.sources.map(s=>s.symbol||s.label).join(' / '),time:new Date(result.generatedAt).toLocaleString('zh-CN',{timeZone:'Asia/Taipei'}),kind:'ai-generated'});
   const ok=await persist(true);showBottom('notes');if(!ok)throw new Error('笔记已在内存中，但本地保存失败');toast('AI 研究已保存');
 }
 function openNewWorkspace(){openUtility('切换工作区','',`<div class="settings-list"><button class="symbol-result" data-new-template="global">${icon('grid')}<span><b>全球市场</b><small>四图并列 · 独立品种与周期</small></span></button><button class="symbol-result" data-new-template="compare">${icon('layers')}<span><b>跨资产比较</b><small>主图蜡烛 · 多标的折线叠加</small></span></button></div>`);}
 
 document.addEventListener('click',e=>{
-  const b=e.target.closest('button');if(!b||b.disabled)return;
+  if(Date.now()<suppressWatchClickUntil&&e.target.closest('.watch-row,[data-watch-group]')){e.preventDefault();e.stopPropagation();return;}
+  if(!e.target.closest('#watch-group-menu,[data-move-asset]'))closeWatchGroupMenu();
+  if(!e.target.closest('#chart-tv-menu,[data-chart-more]'))closeChartMoreMenu();
+  if(!e.target.closest('#tv-axis-plus-menu,.tv-axis-plus-btn'))closeAxisPlusMenu();
+  const b=e.target.closest('button,[data-select-asset]');if(!b||b.disabled)return;
+  if(b.dataset.watchDel){e.stopPropagation();removeWatchAsset(b.dataset.watchDel);return;}
+  if(b.dataset.watchGroup){watchGroup=b.dataset.watchGroup;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}renderWatchlist();void refreshWatchlist();return;}
+  if(b.dataset.manageWatchGroups){openWatchGroupManager();return;}
+  if(b.dataset.moveAsset){openWatchGroupMenu(b.dataset.moveAsset,b);return;}
+  if(b.dataset.moveTarget&&b.dataset.moveAssetId){moveAssetToGroup(b.dataset.moveAssetId,b.dataset.moveTarget);return;}
+  if(b.dataset.moveNewGroup){openWatchGroupManager(b.dataset.moveNewGroup);return;}
+  if(b.dataset.toggleDetail){watchDetailCollapsed=!watchDetailCollapsed;try{localStorage.setItem(WATCH_DETAIL_COLLAPSED_KEY,watchDetailCollapsed?'1':'0');}catch{}renderWatchDetail();return;}
+  if(b.dataset.removeWatch){closeWatchGroupMenu();removeWatchAsset(b.dataset.removeWatch);return;}
+  if(b.dataset.pinAsset){closeWatchGroupMenu();const id=b.dataset.pinAsset;const ids=orderedWatchItems(watchGroup).map(x=>x.id).filter(x=>x!==id);saveWatchOrder(watchGroup,[id,...ids]);renderWatchlist();toast('已置顶到当前分组首位');return;}
+  if(b.dataset.chartMore!=null){openChartMoreMenu(Number(b.dataset.chartMore),b);return;}
+  if(b.dataset.tvAddAlert!=null){const idx=Number(b.dataset.tvAddAlert);closeChartMoreMenu();openQuickAlertDialog(idx);return;}
+  if(b.dataset.tvCopyPrice!=null){const p=b.dataset.tvCopyPrice;closeChartMoreMenu();if(p){try{void navigator.clipboard?.writeText(p).then(()=>toast(`已复制价格 ${p}`)).catch(()=>toast(`价格：${p}`));}catch{toast(`价格：${p}`);}}return;}
+  if(b.dataset.tvManageAlerts){closeChartMoreMenu();void openAlerts();return;}
+  if(b.dataset.tvSubToggle){b.closest('.tv-submenu-wrap')?.classList.toggle('open');return;}
+  if(b.dataset.tvMoveGroup&&b.dataset.tvAssetId){closeChartMoreMenu();if(typeof moveAssetToGroup==='function')moveAssetToGroup(b.dataset.tvAssetId,b.dataset.tvMoveGroup);return;}
+  if(b.dataset.tvNewGroup){const aid=b.dataset.tvNewGroup;closeChartMoreMenu();if(typeof openWatchGroupManager==='function')openWatchGroupManager(aid);return;}
+  if(b.dataset.tvAddNote){closeChartMoreMenu();editNote();return;}
+  if(b.dataset.tvOpenSettings){closeChartMoreMenu();openSettings('appearance');return;}
+
   if(b.dataset.close)closeDialog(b.dataset.close);
   if(b.dataset.selectAsset)selectAsset(b.dataset.selectAsset);
   if(b.dataset.workspace)switchWorkspace(b.dataset.workspace);
-  if(b.dataset.timeframe){activeConfig().timeframe=b.dataset.timeframe;dirty();renderCharts();}
   if(b.dataset.tool)setTool(b.dataset.tool);
   if(b.dataset.pickTool){closeDialog('utility-dialog');setTool(b.dataset.pickTool);}
   if(b.dataset.layout){if(state.workspace==='compare')switchWorkspace('global');focusIndex=null;state.layout=Number(b.dataset.layout);state.active=0;$('#layout-menu').hidden=true;$('#layout-button').setAttribute('aria-expanded','false');dirty();renderCharts();}
   if(b.dataset.cardSource!=null){selectChart(Number(b.dataset.cardSource));showBottom('sources');}
   if(b.dataset.retryFeed!=null)void loadChartData(Number(b.dataset.retryFeed),chartInstances[Number(b.dataset.retryFeed)],configs()[Number(b.dataset.retryFeed)],true);
   if(b.dataset.cardSymbol!=null){selectChart(Number(b.dataset.cardSymbol));openSymbols();}
-  if(b.dataset.cardCompare!=null){selectChart(Number(b.dataset.cardCompare));openComparison();}
+  if(b.dataset.cardCompare!=null){closeChartMoreMenu();selectChart(Number(b.dataset.cardCompare));openComparison();}
   if(b.dataset.focusChart!=null)toggleFocus(Number(b.dataset.focusChart));
   if(b.dataset.loadHistory!=null){const i=Number(b.dataset.loadHistory);void loadChartHistory(i,chartInstances[i],configs()[i]);}
   if(b.dataset.rangeAi!=null){const i=Number(b.dataset.rangeAi);selectChart(i);setTool('airange');toast('在图上依次点击区间起点和终点，完成后自动分析；Esc 取消');}
@@ -535,7 +1241,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.range){const option=rangeOption(b.dataset.range);if(!option.disabled){chartInstances[state.active]?.setVisibleBars?.(option.count);$$('[data-range]').forEach(x=>x.classList.toggle('active',x===b));}}
 
   const handlers={
-    'open-symbol':openSymbols,'watch-add':openSymbols,'view-all-markets':openSymbols,'open-comparison':openComparison,
+    'open-symbol':openSymbols,'watch-add':openSymbols,'view-all-markets':openSymbols,'open-comparison':openComparison,'quick-alert-btn':()=>openQuickAlertDialog(state.active),
     'refresh-market':()=>void refreshMarket(true),'tv-account':()=>void openTradingViewAccount(),'save-workspace':()=>persist(),'settings':openSettings,'new-workspace':openNewWorkspace,'add-workspace-tab':openNewWorkspace,
     'toggle-right':()=>{workspaceLayout?.togglePanel('ai');},
     'layout-button':()=>{$('#layout-menu').hidden=!$('#layout-menu').hidden;b.setAttribute('aria-expanded',String(!$('#layout-menu').hidden));},
@@ -565,21 +1271,23 @@ $('#ai-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e
 $$('dialog').forEach(dialog=>dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}}));
 document.addEventListener('keydown',e=>{
   if(e.target.matches('input,textarea,select')||document.querySelector('dialog[open]'))return;
-  if(e.key==='Escape'){setTool('cursor');chartInstances.forEach(c=>c.cancelDrawing?.());}
+  if(e.key==='Escape'){closeChartMoreMenu();closeAxisPlusMenu();setTool('cursor');chartInstances.forEach(c=>c.cancelDrawing?.());}
+  if(e.altKey&&!e.metaKey&&!e.ctrlKey){if(e.code==='KeyA'){e.preventDefault();closeChartMoreMenu();closeAxisPlusMenu();openQuickAlertDialog(state.active,chartInstances[state.active]?.hoverPrice??null);return;}if(e.code==='KeyN'){e.preventDefault();if(typeof closeChartMoreMenu==='function')closeChartMoreMenu();editNote();return;}if(e.code==='KeyH'){e.preventDefault();chartInstances[state.active]?.toggleHideDrawings?.();return;}}
   if(!e.metaKey&&!e.ctrlKey&&!e.altKey){const tools={t:'trend',h:'horizontal',r:'rect',m:'measure'};if(tools[e.key.toLowerCase()]){e.preventDefault();setTool(tools[e.key.toLowerCase()]);}if(e.key==='/'){e.preventDefault();openSymbols();}}
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){e.preventDefault();persist();}
 });
 addEventListener('pagehide',()=>persist(true));
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')persist(true);});
-$('#active-source').addEventListener('change',e=>{activeConfig().source=e.target.value;dirty();renderCharts();});
-function updateSyncStatus(status){const el=$('#sync-status');if(el)el.textContent=status.error?`${status.pending} 项待传 · ${navigator.onLine===false?'离线':status.error}`:status.busy?'同步中…':status.conflicts?`${status.conflicts} 项冲突`:status.pending?`${status.pending} 项待传`:status.config?'已同步':'仅本机保存';}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){persist(true);closeLiveStream();}else if(document.visibilityState==='visible'){scheduleSyncLiveStream();void refreshMarket(true);}});
+$('#active-source').addEventListener('change',e=>{const c=activeConfig(),source=e.target.value,mapping=assetById(c.assetId).sources?.find(s=>s.id===source);if(!supportedTimeframes({...c,source}).includes(c.timeframe)){toast(unsupportedTimeframeMessage(MARKET_SOURCES.find(s=>s.id===source)?.name||source,c.timeframe));e.target.value=c.source||'auto';return;}if(mapping?.proxy&&!proxyAccepted(c.assetId,source)){if(!confirm(`${mapping.proxyLabel}（${mapping.symbol}）。是否使用该代理品种？`)){e.target.value=c.source||'auto';return;}acceptProxy(c.assetId,source);}c.source=source;dirty();renderCharts();});
+function syncStatusSummary(status){return status.error?`${status.pending} 项待传 · ${navigator.onLine===false?'离线':status.error}`:status.busy?'同步中…':status.conflicts?`${status.conflicts} 项冲突`:status.pending?`${status.pending} 项待传`:status.config?'云端已同步':'仅本机保存';}
+function updateSyncStatus(status){const el=$('#sync-status');if(el)el.textContent=syncStatusSummary(status);if(document.body.dataset.mobileTab==='menu')renderMobileMenuView();}
 function applyShared(){
   if(!personalSync)return;
   state.notes=personalSync.list('note').sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   if(!appReady)return;
   if(pointerBusy){sharedPending=true;return;}
   applyingShared=true;
-  try{for(const instance of chartInstances){if(!instance)continue;const document=personalSync.drawings(instance.sharedScope);if(stableJSON(instance.getDrawings())!==stableJSON(document)){instance.setDrawings(document);state.drawings[instance.sharedKey]=document;state.nativeStates[instance.sharedKey]=instance.getNativeState();}instance.syncDocument=instance.getDrawings();instance.syncRevs=personalSync.revisions(instance.sharedScope);}renderBottom();}
+  try{const wlChanged=applySyncedWatchlist();for(const instance of chartInstances){if(!instance)continue;const document=personalSync.drawings(instance.sharedScope);if(stableJSON(instance.getDrawings())!==stableJSON(document)){instance.setDrawings(document);state.drawings[instance.sharedKey]=document;state.nativeStates[instance.sharedKey]=instance.getNativeState();}instance.syncDocument=instance.getDrawings();instance.syncRevs=personalSync.revisions(instance.sharedScope);}if(wlChanged){renderWatchTabs();renderWatchlist();renderWatchDetail();scheduleSyncLiveStream();}renderBottom();}
   finally{applyingShared=false;sharedPending=false;}
 }
 async function saveSharedNote(note){await personalSync.putNote({...note,id:note.id||crypto.randomUUID(),updatedAt:Date.now()});applyShared();}
@@ -598,25 +1306,31 @@ try{
   personalSync=await new PersonalSync({onChange:()=>applyShared(),onStatus:updateSyncStatus}).open();
   const previous=await personalSync.store.read('meta','deviceWorkspace');if(previous)state={...state,...previous};
   if(!personalSync.meta.migrated){await personalSync.store.write([{store:'meta',key:'legacyBackup',value:structuredClone(state)}]);await personalSync.migrate(state);}
+  if(webSession.enabled&&!webSession.offline&&(!personalSync.meta.config||personalSync.meta.config.url===location.origin))await personalSync.connect({url:location.origin,session:true,deviceName:personalSync.meta.deviceName});
+  if(!webSession.enabled&&(!personalSync.meta.config||personalSync.meta.config.url==='guanlan://app')){
+    try{const pr=await fetch('/api/sync/pairing',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const pv=await pr.json();if(pr.ok&&pv.url&&pv.token)await personalSync.connect({url:pv.url,token:pv.token,deviceName:personalSync.meta.deviceName||'Desktop'});}catch{}
+  }
+  applySyncedWatchlist();
+  if(personalSync.meta.config&&!personalSync.entities.get('watchlist:state'))scheduleSyncWatchlist();
   state.notes=personalSync.list('note').sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   await restoreMarketCache(personalSync.store);
-  if(webSession.enabled&&!webSession.offline&&(!personalSync.meta.config||personalSync.meta.config.url===location.origin))await personalSync.connect({url:location.origin,session:true,deviceName:personalSync.meta.deviceName});
 }catch(e){$('#save-status').textContent='本地存储初始化失败';toast(e.message);return;}
 try{await refreshMarketCatalog();}catch(error){toast(error.message);}
 hydrateIcons();renderRibbon();renderCharts();renderBottom();resetResearch();
-aiResearch=mountAIResearch($('#ai-live-panel'),{getContext:getAIContext,onSettings:()=>openSettings('ai'),onSave:saveAIResearch});
+aiResearch=mountAIResearch($('#ai-live-panel'),{getContext:getAIContext,onSettings:()=>openSettings('ai'),onSave:saveAIResearch,onResult:saveRangeAnnotations,onEvent:openNewsEvent});
 workspaceLayout=new WorkspaceLayout({state:state.panelLayout,onChange:next=>{state.panelLayout=next;updateNativeToolbar();persist(true);}});
 workspaceLayout.onChartsRendered({workspace:state.workspace,indices:visibleIndices()});
 updateNativeToolbar();$('#save-status').textContent=saved?'已恢复此设备工作区':'尚未保存';
 
-appReady=true;window.dispatchEvent(new CustomEvent('guanlan-ready',{detail:{charts:chartInstances.filter(Boolean).length,notes:state.notes.length}}));updateSyncStatus(personalSync.status());personalSync.start();
+appReady=true;window.dispatchEvent(new CustomEvent('guanlan-ready',{detail:{charts:chartInstances.filter(Boolean).length,notes:state.notes.length}}));updateSyncStatus(personalSync.status());personalSync.start();if(personalSync.meta.config)void pollAlerts();registerTVAlertActions();initMobileAppUI();
 mountWebSession({session:webSession,save:()=>persist(true),client:personalSync,notify:toast});
-if('serviceWorker' in navigator&&location.protocol!=='file:')void navigator.serviceWorker.register('./sw.js').then(registration=>{const offer=()=>{if(registration.waiting&&navigator.serviceWorker.controller){const button=$('#offline-update');button.hidden=false;button.onclick=async()=>{if(await persist(true)){navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});registration.waiting.postMessage({type:'ACTIVATE'});}};}};offer();registration.addEventListener('updatefound',()=>{registration.installing?.addEventListener('statechange',offer);});}).catch(e=>toast(`离线页面缓存失败：${e.message}`));
+if('serviceWorker' in navigator&&location.protocol!=='file:')void navigator.serviceWorker.register('./sw.js').then(registration=>{const offer=()=>{if(registration.waiting&&navigator.serviceWorker.controller){const button=$('#offline-update');button.hidden=false;button.onclick=async()=>{if(await persist(true)){navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});registration.waiting.postMessage({type:'ACTIVATE'});}};}};offer();registration.addEventListener('updatefound',()=>{registration.installing?.addEventListener('statechange',offer);});}).catch(e=>{console.warn('离线页面缓存未启用',e);if(!sessionStorage.getItem('offline-cache-warning')){sessionStorage.setItem('offline-cache-warning','1');toast('此浏览器未启用离线页面缓存；绘图和笔记仍保存到本机。');}});
 void navigator.storage?.persist?.();
-void refreshWatchlist();void pollAlerts();void pollTVStatus();
+setTimeout(()=>syncLiveStream(),1200);setTimeout(()=>void pollLiveCryptoQuotes(),2000);setTimeout(()=>void refreshWatchlist(),1800);void pollAlerts();void pollTVStatus();
 }
 void initializeWorkspace();
-setInterval(()=>{if(document.visibilityState==='visible'){void refreshMarket();void refreshWatchlist();void pollAlerts();void pollTVStatus();}},30000);
+setInterval(()=>{if(document.visibilityState==='visible')void pollLiveCryptoQuotes();},4000);
+setInterval(()=>{if(document.visibilityState==='visible'){pollRound++;void refreshMarket(false);if(!liveStreamConnected?pollRound%2===0:pollRound%6===0)void refreshWatchlist();if(pollRound%3===0){void pollAlerts();void pollTVStatus();}}},5000);
 
 $('#utility-dialog').addEventListener('close',()=>{utilityCleanup();utilityCleanup=()=>{};});
 
@@ -649,5 +1363,248 @@ async function loadChartHistory(index,instance,c){
 }
 function installRangeAI(instance,c){
  let placed=false;const capture=()=>{placed=instance.chart.drawings.getTool?.()==='airange';};instance.container.addEventListener('pointerdown',capture,true);instance.unsubs.push(()=>instance.container.removeEventListener('pointerdown',capture,true));
- instance.unsubs.push(instance.chart.on('drawing:created',({id})=>{const d=instance.getDrawingList().find(x=>x.id===id);if(!placed||d?.type!=='airange')return;placed=false;queueMicrotask(async()=>{if(instance.destroyed)return;try{const context=rangeResearchContext({asset:assetById(c.assetId),timeframe:c.timeframe,bars:instance.options.bars,sourceData:instance.options.sourceData,anchors:d.anchors,drawingId:id,comparisons:instance.options.comparisons});showResearchTab('ai');if(workspaceLayout&&!workspaceLayout.getState().layouts[state.workspace].panels.ai)workspaceLayout.togglePanel('ai');await aiResearch.runSelection(context);}catch(e){toast(e.message);}});}));
+ instance.unsubs.push(instance.chart.on('drawing:created',({id})=>{const d=instance.getDrawingList().find(x=>x.id===id);if(!placed||d?.type!=='airange')return;placed=false;queueMicrotask(async()=>{if(instance.destroyed)return;try{const context=rangeResearchContext({asset:assetById(c.assetId),timeframe:c.timeframe,bars:instance.options.bars,sourceData:instance.options.sourceData,anchors:d.anchors,drawingId:id,comparisons:instance.options.comparisons});context.drawingScope=instance.sharedScope;showResearchTab('ai');if(workspaceLayout&&!workspaceLayout.getState().layouts[state.workspace].panels.ai)workspaceLayout.togglePanel('ai');await aiResearch.runSelection(context);}catch(e){toast(e.message);}});}));
 }
+
+let tvAlertActionsRegistered=false;
+const alertCodeLabel=sym=>typeof shortSymbol==='function'?shortSymbol(sym):(String(sym||'').includes(':')?String(sym).split(':').slice(1).join(':'):String(sym||''));
+function closeAxisPlusMenu(){const m=$('#tv-axis-plus-menu');if(m){m.hidden=true;delete m.dataset.chartIndex;}$$('.tv-axis-plus-btn.open').forEach(b=>{b.classList.remove('open');if(b._syncVisible)b._syncVisible();});}
+function openAxisPlusMenu(index,price,anchorEl){
+  const c=configs()[index]||activeConfig(),a=assetById(c?.assetId);
+  if(!a||!Number.isFinite(price)||price<=0)return;
+  let menu=$('#tv-axis-plus-menu');
+  if(!menu){menu=document.createElement('div');menu.id='tv-axis-plus-menu';menu.className='tv-axis-plus-menu';menu.hidden=true;menu.setAttribute('role','menu');document.body.appendChild(menu);}
+  const wasOpen=!menu.hidden&&Number(menu.dataset.chartIndex)===index;
+  closeAxisPlusMenu();
+  if(wasOpen)return;
+  const dec=a.decimals??2,cleanPrice=Number(price.toFixed(dec)),code=alertCodeLabel(a.symbol),priceStr=formatPrice(a,cleanPrice);
+  const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto'),livePrice=snap?.quote?.price??a.price;
+  const cond=(Number.isFinite(livePrice)&&livePrice>0)?(cleanPrice>livePrice*1.001?'above':cleanPrice<livePrice*0.999?'below':'cross'):'cross';
+  const activeAlerts=alertRecords.filter(r=>r.status==='active').length;
+  menu.dataset.chartIndex=String(index);
+  menu.innerHTML=`<button type="button" class="tv-menu-item" data-axis-act="quick"><span class="tv-menu-label">${icon('bell')}<span>在 ${escapeHTML(priceStr)} 添加 ${escapeHTML(code)} 警报</span></span></button><button type="button" class="tv-menu-item" data-axis-act="custom"><span class="tv-menu-label">${icon('plus')}<span>以 ${escapeHTML(priceStr)} 自定义警报…</span></span><kbd class="tv-menu-kbd">⌥A</kbd></button><div class="tv-menu-sep"></div><button type="button" class="tv-menu-item" data-axis-act="manage"><span class="tv-menu-label"><span>管理全部警报 (${activeAlerts})</span></span></button>`;
+  menu.querySelector('[data-axis-act="quick"]').onclick=async()=>{
+    closeAxisPlusMenu();
+    try{await createPriceAlertAt(index,cleanPrice,cond);toast(`已在 ${priceStr} 添加 ${code} 警报`);}catch(err){toast(err.message);}
+  };
+  menu.querySelector('[data-axis-act="custom"]').onclick=()=>{closeAxisPlusMenu();openQuickAlertDialog(index,cleanPrice);};
+  menu.querySelector('[data-axis-act="manage"]').onclick=()=>{closeAxisPlusMenu();void openAlerts();};
+  anchorEl.classList.add('open');
+  menu.hidden=false;
+  const rect=anchorEl.getBoundingClientRect(),mw=menu.offsetWidth||256,mh=menu.offsetHeight||140;
+  const left=Math.max(8,Math.min(rect.left-mw-6,window.innerWidth-mw-8));
+  const top=Math.max(8,Math.min(rect.top-mh/2+rect.height/2,window.innerHeight-mh-8));
+  menu.style.left=`${left}px`;menu.style.top=`${top}px`;
+}
+function registerTVAlertActions(){
+  if(tvAlertActionsRegistered)return;
+  const Vela=globalThis.Vela;
+  if(!Vela?.registerWidgetAction&&!Vela?.registerDrawingAction)return;
+  tvAlertActionsRegistered=true;
+  const resolveCtx=(ctx)=>{
+    const idx=chartInstances.findIndex(x=>x?.chart===ctx?.chart);
+    const i=idx>=0?idx:state.active;
+    const inst=chartInstances[i];
+    const c=configs()[i]||activeConfig(),a=assetById(c?.assetId);
+    const rawPrice=Number.isFinite(ctx?.pointer?.price)?ctx.pointer.price:(inst?.lastContextPrice??inst?.hoverPrice??null);
+    return {index:i,inst,asset:a,price:rawPrice};
+  };
+  if(Vela.registerWidgetAction){
+    for(const zone of ['body','price-axis']){
+      Vela.registerWidgetAction({
+        id:`guanlan.alert.${zone}`,
+        target:`context:${zone}`,
+        order:-100,
+        label:'添加价格警报…',
+        when(ctx){
+          const {asset,price}=resolveCtx(ctx);
+          if(!asset||!Number.isFinite(price)||price<=0)return false;
+          this.label=`在 ${formatPrice(asset,price)} 添加 ${alertCodeLabel(asset.symbol)} 警报… (⌥A)`;
+          return true;
+        },
+        run(ctx){const {index,price}=resolveCtx(ctx);openQuickAlertDialog(index,price);}
+      });
+    }
+  }
+  if(Vela.registerDrawingAction){
+    Vela.registerDrawingAction({
+      id:'guanlan.alert.edit',
+      label:'编辑价格警报…',
+      surfaces:['menu'],
+      order:-100,
+      when:d=>d?.type==='pricealert'&&Boolean(alertDrawingRule(d)),
+      run:(_ctx,d)=>{const r=alertRecords.find(x=>x.id===alertDrawingRule(d));if(r)editAlertRule(r);else toast('该警报线尚未关联监控规则');}
+    });
+    Vela.registerDrawingAction({
+      id:'guanlan.alert.toggle',
+      label:'暂停此警报',
+      surfaces:['menu'],
+      order:-99,
+      when(d){if(d?.type!=='pricealert')return false;const r=alertRecords.find(x=>x.id===alertDrawingRule(d));if(!r)return false;this.label=r.status==='active'?'暂停此警报':'重新启用此警报';return true;},
+      run:async(_ctx,d)=>{const r=alertRecords.find(x=>x.id===alertDrawingRule(d));if(!r)return;const next=r.status==='active'?'paused':'active';try{await alertRequest(`/${r.id}`,'PATCH',{status:next});await pollAlerts();toast(next==='paused'?'警报已暂停':'警报已启用');}catch(e){toast(e.message);}}
+    });
+    Vela.registerDrawingAction({
+      id:'guanlan.alert.delete',
+      label:'删除此警报',
+      surfaces:['menu'],
+      order:-98,
+      when:d=>d?.type==='pricealert'&&Boolean(alertDrawingRule(d)),
+      run:async(ctx,d)=>{const ruleId=alertDrawingRule(d);if(!ruleId)return;try{await alertRequest(`/${ruleId}`,'DELETE');alertRecords=alertRecords.filter(x=>x.id!==ruleId);ctx?.chart?.drawings?.remove?.(d.id);await pollAlerts();toast('警报已删除');}catch(e){toast(e.message);}}
+    });
+  }
+}
+function installTVPriceAxisAlert(instance,index){
+  const ctrl=instance?.chart?.renderer,native=ctrl?.renderer||instance?.chart?.orchestrator?.renderer||ctrl,plot=native?.plot||instance.container?.querySelector?.('.vela-cell canvas')?.parentElement;
+  if(!ctrl||!plot||instance.destroyed)return;
+  const btn=document.createElement('button');
+  btn.type='button';btn.className='tv-axis-plus-btn';btn.hidden=true;btn.title='在此价格添加警报 (点击快捷菜单)';
+  btn.innerHTML='<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 6.5v7M6.5 10h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  let hoverBtn=false,curPrice=null;
+  const syncVisible=()=>{const menuOpen=$('#tv-axis-plus-menu')&&!$('#tv-axis-plus-menu').hidden&&Number($('#tv-axis-plus-menu').dataset.chartIndex)===index;const hasTool=Boolean(instance.chart?.drawings?.getTool?.()||instance.chart?.drawings?.getMode?.());const show=!hasTool&&Number.isFinite(curPrice)&&curPrice>0&&(hoverBtn||menuOpen||instance.inPricePlot);btn.hidden=!show;};
+  btn._syncVisible=syncVisible;
+  const updatePos=(yPx,price)=>{
+    curPrice=price;instance.hoverPrice=price;
+    const x=Math.max(40,native?.coords?.width||(plot.clientWidth-(native?.rightAxisW||60)));
+    btn.style.left=`${x}px`;btn.style.top=`${yPx}px`;
+    syncVisible();
+  };
+  const trackPointer=(e)=>{
+    const rect=plot.getBoundingClientRect(),y=e.clientY-rect.top;
+    const pane=native?.scene?.panes?.get?.('price');
+    if(pane&&native?.coords?.yToPrice&&y>=pane.bounds.top&&y<=pane.bounds.top+pane.bounds.height){
+      const p=native.coords.yToPrice(y,pane.scale,pane.bounds);
+      if(Number.isFinite(p)&&p>0){instance.lastContextPrice=p;return {y,price:p};}
+    }
+    return null;
+  };
+  const onPlotMove=(e)=>{if(e.pointerType==='touch')return;const hit=trackPointer(e);if(hit){instance.inPricePlot=true;if(!Number.isFinite(curPrice))updatePos(hit.y,hit.price);}else if(!hoverBtn){instance.inPricePlot=false;syncVisible();}};
+  const onPlotDown=(e)=>{trackPointer(e);};
+  const onPlotLeave=(e)=>{if(e?.pointerType==='touch')return;instance.inPricePlot=false;if(!hoverBtn){curPrice=null;syncVisible();}};
+  const onBtnEnter=(e)=>{if(e?.pointerType==='touch')return;hoverBtn=true;syncVisible();};
+  const onBtnLeave=(e)=>{if(e?.pointerType==='touch')return;hoverBtn=false;syncVisible();};
+  const onBtnDown=(e)=>{e.stopPropagation();};
+  const onBtnClick=(e)=>{e.preventDefault();e.stopPropagation();if(Number.isFinite(curPrice)&&curPrice>0)openAxisPlusMenu(index,curPrice,btn);};
+  btn.addEventListener('pointerenter',onBtnEnter);
+  btn.addEventListener('pointerleave',onBtnLeave);
+  btn.addEventListener('pointerdown',onBtnDown);
+  btn.addEventListener('click',onBtnClick);
+  plot.addEventListener('pointermove',onPlotMove);
+  plot.addEventListener('pointerdown',onPlotDown,true);
+  plot.addEventListener('pointerleave',onPlotLeave);
+  const offCross=ctrl.onCrosshairMove(ev=>{
+    if(ev&&ev.paneKind==='price'&&Number.isFinite(ev.price)&&ev.price>0){
+      instance.inPricePlot=true;instance.lastContextPrice=ev.price;
+      const pane=native?.scene?.panes?.get?.(ev.paneId||'price');
+      const y=Number.isFinite(native?.scene?.crosshair?.y)?native.scene.crosshair.y:((pane&&native?.coords?.priceToY)?native.coords.priceToY(ev.price,pane.scale,pane.bounds):null);
+      if(Number.isFinite(y)){updatePos(y,ev.price);return;}
+    }
+    const menuOpen=$('#tv-axis-plus-menu')&&!$('#tv-axis-plus-menu').hidden&&Number($('#tv-axis-plus-menu').dataset.chartIndex)===index;
+    if(!hoverBtn&&!menuOpen){curPrice=null;instance.hoverPrice=null;instance.inPricePlot=false;syncVisible();}
+  });
+  const offViewport=instance.chart.on('viewport:changed',()=>{
+    const menuOpen=$('#tv-axis-plus-menu')&&!$('#tv-axis-plus-menu').hidden&&Number($('#tv-axis-plus-menu').dataset.chartIndex)===index;
+    if(menuOpen||!Number.isFinite(curPrice)||curPrice<=0||!instance.inPricePlot)return;
+    const pane=native?.scene?.panes?.get?.('price');
+    const y=(pane&&native?.coords?.priceToY)?native.coords.priceToY(curPrice,pane.scale,pane.bounds):null;
+    if(pane&&Number.isFinite(y)&&y>=pane.bounds.top&&y<=pane.bounds.top+pane.bounds.height)updatePos(y,curPrice);
+    else btn.hidden=true;
+  });
+  plot.appendChild(btn);
+  instance.unsubs.push(()=>{
+    offCross?.();
+    offViewport?.();
+    plot.removeEventListener('pointermove',onPlotMove);
+    plot.removeEventListener('pointerdown',onPlotDown,true);
+    plot.removeEventListener('pointerleave',onPlotLeave);
+    btn.remove();
+  });
+}
+
+let mobilePreviousLayout=null;let mobileTab='watchlist', mobileResearchSub='notes', mobileDrawOpen=false, mobileWasActive=false;
+const mobileShortSym=sym=>String(sym||'').includes(':')?String(sym).split(':').slice(1).join(':'):String(sym||'');
+function isMobileViewport(){return window.innerWidth<=800||(globalThis.matchMedia?.('(pointer: coarse)').matches&&Math.min(window.innerWidth,window.innerHeight)<=520);}
+function resizeVisibleCharts(){requestAnimationFrame(()=>requestAnimationFrame(()=>{chartInstances.forEach(c=>c?.resize?.());}));}
+function setMobileTab(tab){
+  mobileTab=tab;document.body.dataset.mobileTab=tab;
+  $$('#tv-mobile-tabbar [data-mobile-tab]').forEach(b=>b.classList.toggle('active',b.dataset.mobileTab===tab));
+  if(tab==='chart'){resizeVisibleCharts();requestAnimationFrame(()=>$('#timeframe-button')?.scrollIntoView?.({inline:'center',block:'nearest'}));}
+  else if(tab==='alerts'){renderMobileAlertsView();void pollAlerts();}
+  else if(tab==='research'){setMobileResearchSub(mobileResearchSub);}
+  else if(tab==='menu'){renderMobileMenuView();}
+  else if(tab==='watchlist'){if(typeof renderWatchTabs==='function')renderWatchTabs();renderWatchlist();}
+}
+function setMobileResearchSub(sub){
+  mobileResearchSub=sub;document.body.dataset.mobileResearch=sub;
+  $$('#mobile-research-seg [data-mobile-research]').forEach(b=>b.classList.toggle('active',b.dataset.mobileResearch===sub));
+  if(sub==='notes')showBottom('notes');
+}
+function renderMobileAlertsView(){
+  const host=$('#mobile-alerts-view');if(!host)return;
+  const disabled=alertServiceAvailable?'':' disabled';
+  const rows=alertRecords.map(r=>{
+    const a=assetById(r.asset),st=alertRuleStatus(r,{available:alertServiceAvailable,running:alertMonitorRunning});
+    const cls=r.status==='active'?'active':r.status==='triggered'?'triggered':'';
+    const cond=({cross:'穿越',above:'达到或高于',below:'达到或低于'})[r.condition]||'';
+    return `<div class="m-card"><div class="m-alert-top"><strong>${escapeHTML(a.name)} · ${escapeHTML(mobileShortSym(a.symbol))}</strong><span class="m-pill ${cls}">${escapeHTML(st)}</span></div><div class="m-alert-meta">目标价：<b>${escapeHTML(formatPrice(a,r.price))}</b>（${escapeHTML(cond)}）<br>${escapeHTML((r.status==='active'?(r.error||r.waiting):'')||r.delayLabel||'后台每 10 秒监测')}${r.checkedAt?` · 检查 ${escapeHTML(formatTime(r.checkedAt/1000))}`:''}</div><div class="m-alert-actions"><button type="button" data-m-alert-act="edit" data-alert-id="${escapeHTML(r.id)}"${disabled}>修改</button><button type="button" data-m-alert-act="${r.status==='active'?'pause':'resume'}" data-alert-id="${escapeHTML(r.id)}"${disabled}>${r.status==='active'?'暂停':'启用'}</button><button type="button" data-m-alert-act="delete" data-alert-id="${escapeHTML(r.id)}"${disabled}>删除</button></div></div>`;
+  }).join('')||`<div class="m-card"><div class="m-alert-meta">${alertServiceAvailable?'暂无价格警报，点击右上角「＋ 新建」可设置提醒。':'正在连接告警服务…'}</div></div>`;
+  const evRows=alertEvents.slice(0,20).map(e=>`<div class="m-card"><div class="m-alert-top"><strong>${escapeHTML(assetById(e.asset).name)}</strong><span>${escapeHTML(formatPrice(e.asset,e.price))}</span></div><div class="m-alert-meta">触发时间 ${escapeHTML(formatTime(e.quoteTime))} · ${escapeHTML(e.source||'')}</div></div>`).join('');
+  host.innerHTML=`<header class="m-screen-head"><h2>价格警报</h2><button type="button" class="primary-button" id="m-new-alert">＋ 新建</button></header><div class="m-screen-body"><div class="m-section-title">我的警报 (${alertRecords.length})</div>${rows}${evRows?`<div class="m-section-title">最近触发记录</div>${evRows}`:''}</div>`;
+}
+function renderMobileMenuView(){
+  const host=$('#mobile-menu-view');if(!host)return;
+  const st=personalSync?syncStatusSummary(personalSync.status()):'仅本机保存';
+  const mode=themeController?.getState?.().mode||'dark';
+  const modeLabel=mode==='light'?'浅色模式':mode==='system'?'跟随系统':'深色模式';
+  const logoutEl=$('#web-logout'),canLogout=logoutEl&&!logoutEl.hidden;
+  const groupBtn=typeof openWatchGroupManager==='function'?'<button type="button" class="m-menu-item" data-m-act="manage-groups"><span>管理自选分组</span><small>▸</small></button>':'';
+  host.innerHTML=`<header class="m-screen-head"><h2>菜单与设置</h2></header><div class="m-screen-body">
+    <div class="m-section-title">云端同步</div>
+    <div class="m-menu-group"><div class="m-menu-item"><span>同步状态</span><small>${escapeHTML(st)}</small></div><button type="button" class="m-menu-item" data-m-act="sync-now"><span>立即双向同步</span><small>▸</small></button></div>
+    <div class="m-section-title">看盘与外观</div>
+    <div class="m-menu-group"><button type="button" class="m-menu-item" data-m-act="toggle-theme"><span>切换浅色 / 深色主题</span><small>${escapeHTML(modeLabel)}</small></button><button type="button" class="m-menu-item" data-m-act="refresh-market"><span>刷新当前实时行情</span><small>↻</small></button><button type="button" class="m-menu-item" data-m-act="open-symbols"><span>搜索并切换品种</span><small>▸</small></button>${groupBtn}<button type="button" class="m-menu-item" data-m-act="open-compare"><span>叠加对比品种</span><small>▸</small></button></div>
+    <div class="m-section-title">系统与账户</div>
+    <div class="m-menu-group"><button type="button" class="m-menu-item" data-m-act="settings-tv"><span>TradingView 账户</span><small>${escapeHTML($('#tv-account')?.textContent||'')}</small></button><button type="button" class="m-menu-item" data-m-act="settings-ai"><span>AI 投研配置</span><small>▸</small></button><button type="button" class="m-menu-item" data-m-act="settings-data"><span>数据源设置</span><small>▸</small></button><button type="button" class="m-menu-item" data-m-act="settings-sync"><span>同步服务器详情</span><small>▸</small></button>${canLogout?`<button type="button" class="m-menu-item danger" data-m-act="logout"><span>退出登录</span><small>${escapeHTML(logoutEl.textContent||'')}</small></button>`:''}</div>
+  </div>`;
+}
+function syncMobileMode(){
+  const active=isMobileViewport();
+  document.body.classList.toggle('tv-mobile',active);
+  if(active){
+    if(!mobileWasActive){mobilePreviousLayout={layout:state.layout,active:state.active,focus:focusIndex};mobileWasActive=true;let needRender=false;if(state.layout!==1){focusIndex=null;state.layout=1;state.active=0;needRender=true;}const curCfg=activeConfig();if(needRender)renderCharts();setMobileTab(mobileTab);}
+    updateNativeToolbar();resizeVisibleCharts();
+  }else if(mobileWasActive){
+    mobileWasActive=false;delete document.body.dataset.mobileTab;delete document.body.dataset.mobileResearch;if(mobilePreviousLayout){state.layout=mobilePreviousLayout.layout;state.active=mobilePreviousLayout.active;focusIndex=mobilePreviousLayout.focus;mobilePreviousLayout=null;renderCharts();}updateNativeToolbar();resizeVisibleCharts();
+  }
+}
+function initMobileAppUI(){
+  $('#tv-mobile-tabbar')?.addEventListener('click',e=>{const b=e.target.closest('[data-mobile-tab]');if(b)setMobileTab(b.dataset.mobileTab);});
+  $('#mobile-research-seg')?.addEventListener('click',e=>{const b=e.target.closest('[data-mobile-research]');if(b)setMobileResearchSub(b.dataset.mobileResearch);});
+  $('#mobile-draw-toggle')?.addEventListener('click',e=>{e.stopPropagation();mobileDrawOpen=!mobileDrawOpen;e.currentTarget.classList.toggle('active',mobileDrawOpen);e.currentTarget.setAttribute('aria-pressed',String(mobileDrawOpen));updateNativeToolbar();resizeVisibleCharts();});
+  $('#mobile-fit-all')?.addEventListener('click',e=>{e.stopPropagation();chartInstances[state.active]?.setVisibleBars?.('all');toast('已显示全部已加载区间');});
+  $('#mobile-alerts-view')?.addEventListener('click',async e=>{
+    if(e.target.closest('#m-new-alert')){if(typeof openQuickAlertDialog==='function')openQuickAlertDialog(state.active);else void openAlerts();return;}
+    const b=e.target.closest('[data-m-alert-act]');if(!b||b.disabled)return;
+    const act=b.dataset.mAlertAct,id=b.dataset.alertId,rec=alertRecords.find(r=>r.id===id);
+    if(act==='edit'){if(rec)editAlertRule(rec);return;}
+    b.disabled=true;try{await alertRequest(`/${id}`,act==='delete'?'DELETE':'PATCH',act==='delete'?undefined:{status:act==='pause'?'paused':'active'});await pollAlerts();}catch(err){b.disabled=false;toast(err.message);}
+  });
+  $('#mobile-menu-view')?.addEventListener('click',e=>{
+    const b=e.target.closest('[data-m-act]');if(!b)return;
+    const act=b.dataset.mAct;
+    if(act==='sync-now'){void personalSync?.sync?.().then(ok=>{renderMobileMenuView();toast(ok?'同步完成':'同步未完成');});}
+    else if(act==='toggle-theme'){const cur=themeController?.getState?.().mode||'dark';const next=cur==='light'?'dark':'light';themeController?.setMode?.(next);renderMobileMenuView();}
+    else if(act==='refresh-market'){void refreshMarket(true);toast('正在刷新行情…');}
+    else if(act==='open-symbols'){openSymbols();}
+    else if(act==='manage-groups'){if(typeof openWatchGroupManager==='function')openWatchGroupManager();}
+    else if(act==='open-compare'){openComparison();}
+    else if(act==='settings-tv'){openTradingViewAccount();}
+    else if(act==='settings-ai'){openSettings('ai');}
+    else if(act==='settings-data'){openSettings('data');}
+    else if(act==='settings-sync'){openSettings('sync');}
+    else if(act==='logout'){$('#web-logout')?.click();}
+  });
+  window.addEventListener('resize',syncMobileMode);
+  window.addEventListener('orientationchange',()=>setTimeout(syncMobileMode,180));
+  syncMobileMode();
+}
+if(isMobileViewport()){document.body.classList.add('tv-mobile');if(!document.body.dataset.mobileTab)document.body.dataset.mobileTab=mobileTab;}

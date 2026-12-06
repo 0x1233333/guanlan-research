@@ -1,7 +1,10 @@
+import {SOURCE_TIMEFRAMES,TV_INTERVALS,TIMEFRAME_SECONDS,unsupportedTimeframeMessage} from '../prototype/timeframes.js';
 import WebSocket from 'ws';
+import {createProxyAgent} from './proxy.mjs';
 import { randomBytes } from 'node:crypto';
 import { MarketError, finite, quoteFromBars, validateBars } from './common.mjs';
 let sessionProvider = async () => null;
+export async function getMarketSession(){const session=await sessionProvider();if(session?.signal?.aborted||session?.authToken&&(!Number.isFinite(session.profileVerifiedAt)||session.profileVerifiedAt<=0||session.authToken.startsWith('unauthorized')||Number.isFinite(session.expiresAt)&&session.expiresAt<=Date.now()))throw new MarketError('TV_SESSION_EXPIRED','TradingView 会话未核验或已失效，请重新登录',401);return session;}
 export function setTradingViewSessionProvider(provider) { sessionProvider=typeof provider==='function'?provider:async()=>null; }
 export function encodeTVMessage(method, params) {const text=JSON.stringify({m:method,p:params});return `~m~${text.length}~m~${text}`;}
 export function decodeTVFrames(text) {
@@ -20,12 +23,13 @@ export function tradingViewFailure(message) {
   if(['auth_error','authentication_error'].includes(message.m)||['critical_error','protocol_error'].includes(message.m)&&/auth[_ -]?token|unauthori[sz]ed|not authori[sz]ed|authentication|session.*expired/.test(detail))return new MarketError('TV_AUTH_REJECTED','TradingView 拒绝账户行情令牌，请重新登录',401);
   if(/not entitled|permission denied|access denied|not permitted|subscription required/.test(detail))return new MarketError('TV_PERMISSION_DENIED','此账户没有该标的或周期的数据权限；登录状态不代表交易所订阅',403);
   if(/invalid symbol|unknown symbol|not found|resolve error/.test(detail))return new MarketError('TV_SYMBOL_NOT_FOUND','TradingView 无法识别此精确标的',404);
-  if(/unsupported resolution|invalid resolution/.test(detail))return new MarketError('TV_UNSUPPORTED_TIMEFRAME','TradingView 不支持该标的的请求周期',400);
+  if(/unsupported resolution|invalid resolution|custom_resolution|unsupported_resolution|invalid_resolution/.test(detail))return new MarketError('TV_UNSUPPORTED_TIMEFRAME','TradingView：没有对应划分的数据',400);
   return new MarketError('TV_UNAVAILABLE','TradingView 未提供此标的或周期的数据；未自动改用匿名会话');
 }
 /** A successful account result means a validated profile token was sent and this
  * exact series completed. It does not assert any other exchange entitlement. */
 export async function fetchTradingView({ mapping, timeframe, limit, from, to, session: suppliedSession, signal, socketFactory=(url,options)=>new WebSocket(url,options), timeoutMs=18000, settleMs=250 }) {
+  if(!SOURCE_TIMEFRAMES.tradingview.includes(timeframe))throw new MarketError('SOURCE_TIMEFRAME',unsupportedTimeframeMessage('tradingview',timeframe),400);
   const session=suppliedSession===undefined?await sessionProvider():suppliedSession;
   if(session?.authToken&&(!Number.isFinite(session.profileVerifiedAt)||session.profileVerifiedAt<=0||session.authToken.startsWith('unauthorized')))throw new MarketError('TV_SESSION_UNVERIFIED','账户令牌没有已核验的身份来源；未将其标为账户行情',401);
   if(session?.authToken&&Number.isFinite(session.expiresAt)&&session.expiresAt<=Date.now()){
@@ -59,19 +63,19 @@ export async function fetchTradingView({ mapping, timeframe, limit, from, to, se
       const volumeKind=symbolMeta?.volume_type==='tick'?'tick':['base','quote'].includes(symbolMeta?.volume_type)?'real':bars.every(b=>b.volume===null||b.volume===0)?'none':mapping.symbol.startsWith('NYMEX:')?'real':null;
       const delay=tvDelay(status),evidence={state:authenticated?'verified':'anonymous',host,access:authenticated?'account':'public',symbol:mapping.symbol,timeframe,checkedAt:Date.now(),profileVerifiedAt:authenticated?session.profileVerifiedAt||null:null,confirmation:'series_completed',upstreamStatus:status||'unknown',delay};
       notify({ok:true,...evidence});
-      resolve({rangeRequestSupported:true,bars,quote:q,delay,limits:{maxBars:1000,history:'单次请求最多 1000 根；实际历史深度与周期受 TradingView 及账户权限限制',refreshSeconds:30},warnings,url:`https://www.tradingview.com/symbols/${mapping.symbol.replace(':','-')}/`,instrument:symbolMeta?.description||mapping.instrument,access:authenticated?'account':'public',metadata:{timezone:symbolMeta?.timezone||null,session:symbolMeta?.session_display||symbolMeta?.session||null,sessionFormat:'tradingview',sessionDays:null,volumeKind,volumeType:symbolMeta?.volume_type||null,holidays:symbolMeta?.session_holidays||null,accountEvidence:evidence}});
+      resolve({rangeRequestSupported:true,bars,quote:q,delay,limits:{maxBars:1000,history:'单次请求最多 1000 根；实际历史深度与周期受 TradingView 及账户权限限制',refreshSeconds:10},warnings,url:`https://www.tradingview.com/symbols/${mapping.symbol.replace(':','-')}/`,instrument:symbolMeta?.description||mapping.instrument,access:authenticated?'account':'public',metadata:{timezone:symbolMeta?.timezone||null,session:symbolMeta?.session_display||symbolMeta?.session||null,sessionFormat:'tradingview',sessionDays:null,volumeKind,volumeType:symbolMeta?.volume_type||null,holidays:symbolMeta?.session_holidays||null,accountEvidence:evidence}});
     };
     const send=(m,p)=>socket.send(encodeTVMessage(m,p));
     requestSignal?.addEventListener('abort',abort,{once:true});
     if(requestSignal?.aborted){abort();return;}
-    try {socket=socketFactory(`wss://${host}/socket.io/websocket?from=chart%2F&type=chart`,{handshakeTimeout:10000,maxPayload:4_000_000,headers:{Origin:`https://${host}`,'User-Agent':'Mozilla/5.0'}});}catch{fail(new MarketError('TV_CONNECTION','TradingView 无法建立连接'));return;}
+    try {socket=socketFactory(`wss://${host}/socket.io/websocket?from=chart%2F&type=chart`,{agent:createProxyAgent(`wss://${host}`),handshakeTimeout:10000,maxPayload:4_000_000,headers:{Origin:`https://${host}`,'User-Agent':'Mozilla/5.0'}});}catch{fail(new MarketError('TV_CONNECTION','TradingView 无法建立连接'));return;}
     socket.on('open',()=>{
       if(finished||requestSignal?.aborted){abort();return;}
       send('set_auth_token',[authenticated?session.authToken:'unauthorized_user_token']);send('set_locale',['en','US']);
       send('quote_create_session',[quote]);send('quote_set_fields',[quote,'lp','lp_time','ch','chp','short_name','type','exchange','currency_code']);send('quote_add_symbols',[quote,mapping.symbol]);
       send('chart_create_session',[chart,'']);send('resolve_symbol',[chart,'sds_sym_1','='+JSON.stringify({symbol:mapping.symbol,adjustment:'none',backadjustment:'default'})]);
-      send('create_series',[chart,'sds_1','s1','sds_sym_1',{'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D','1w':'W'}[timeframe],limit,'']);
-      if(from!==undefined||to!==undefined){const end=to??Math.floor(Date.now()/1000),begin=from??Math.max(0,end-limit*({'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800}[timeframe])*5);send('modify_series',[chart,'sds_1','s1','sds_sym_1',{'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D','1w':'W'}[timeframe],`r,${Math.floor(begin)}:${Math.ceil(end)-1}`]);}
+      send('create_series',[chart,'sds_1','s1','sds_sym_1',TV_INTERVALS[timeframe],limit,'']);
+      if(from!==undefined||to!==undefined){const end=to??Math.floor(Date.now()/1000),begin=from??Math.max(0,end-limit*TIMEFRAME_SECONDS[timeframe]*5);send('modify_series',[chart,'sds_1','s1','sds_sym_1',TV_INTERVALS[timeframe],`r,${Math.floor(begin)}:${Math.ceil(end)-1}`]);}
     });
     socket.on('message',raw=>{
       try{
