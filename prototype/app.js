@@ -10,6 +10,7 @@ import {rangeResearchContext} from './range-research.js';
 import { ASSETS, restoreMarketCache, MARKET_SOURCES, refreshMarketCatalog, applyMarketCatalog, invalidateMarketData, getBars, getSnapshot, fetchBars, removeSavedAsset, getSavedAssets, applySyncedSavedAssets, applyLiveQuote, formatPrice, formatTime } from './data.js';
 import { ChartSurface } from './vela-adapter.js';
 import { deriveLiveCandleFromQuote, projectDisplayBars } from './live-candle.js';
+import { setGlobalRefreshSeconds, getGlobalRefreshSeconds } from './refresh-policy.js';
 import { TOOL_CATALOG as CORE_CATALOG } from './tool-catalog.js';
 import { WorkspaceLayout } from './layout.js';
 import { generateResearch } from './research.js';
@@ -693,7 +694,7 @@ function flushLiveTicks(){
   }
 }
 function syncLiveStream(force=false){
-  if(document.visibilityState!=='visible'){closeLiveStream();return;}
+  if(document.visibilityState!=='visible'||getGlobalRefreshSeconds()===0){closeLiveStream();return;}
   const pool=[...orderedWatchItems(watchGroup),...visibleAssets(),...ASSETS.filter(a=>!a.unavailable).slice(0,12)];
   const nextBN=new Map(),nextTV=new Map(),seen=new Set();
   for(const a of pool){
@@ -1309,11 +1310,53 @@ appReady=true;window.dispatchEvent(new CustomEvent('guanlan-ready',{detail:{char
 mountWebSession({session:webSession,save:()=>persist(true),client:personalSync,notify:toast});
 if('serviceWorker' in navigator&&location.protocol!=='file:')void navigator.serviceWorker.register('./sw.js').then(registration=>{const offer=()=>{if(registration.waiting&&navigator.serviceWorker.controller){const button=$('#offline-update');button.hidden=false;button.onclick=async()=>{if(await persist(true)){navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});registration.waiting.postMessage({type:'ACTIVATE'});}};}};offer();registration.addEventListener('updatefound',()=>{registration.installing?.addEventListener('statechange',offer);});}).catch(e=>{console.warn('离线页面缓存未启用',e);if(!sessionStorage.getItem('offline-cache-warning')){sessionStorage.setItem('offline-cache-warning','1');toast('此浏览器未启用离线页面缓存；绘图和笔记仍保存到本机。');}});
 void navigator.storage?.persist?.();
-setTimeout(()=>syncLiveStream(),1200);setTimeout(()=>void pollLiveCryptoQuotes(),2000);setTimeout(()=>void refreshWatchlist(),1800);void pollAlerts();void pollTVStatus();
+let cryptoPollTimer=null,marketPollTimer=null;
+function syncRefreshDropdown(seconds){
+  const sel=$('#global-refresh-select');if(!sel)return;
+  const val=String(seconds);
+  if(![...sel.options].some(o=>o.value===val)){const opt=document.createElement('option');opt.value=val;opt.textContent=`刷新 ${val}s`;sel.prepend(opt);}
+  sel.value=val;
+}
+function restartAutoRefreshTimers(seconds){
+  if(cryptoPollTimer){clearInterval(cryptoPollTimer);cryptoPollTimer=null;}
+  if(marketPollTimer){clearInterval(marketPollTimer);marketPollTimer=null;}
+  if(seconds===0){closeLiveStream();return;}
+  const isCustom=seconds!==30;
+  setGlobalRefreshSeconds(isCustom?seconds:null);
+  syncLiveStream(true);
+  const cryptoMs=Math.max(1000,Math.min(4000,seconds*1000));
+  const marketMs=isCustom?Math.max(1000,seconds*1000):5000;
+  cryptoPollTimer=setInterval(()=>{if(document.visibilityState==='visible')void pollLiveCryptoQuotes();},cryptoMs);
+  marketPollTimer=setInterval(()=>{if(document.visibilityState==='visible'){pollRound++;void refreshMarket(false);if(!liveStreamConnected?pollRound%2===0:pollRound%6===0)void refreshWatchlist();if(pollRound%3===0){void pollAlerts();void pollTVStatus();}}},marketMs);
+}
+async function initGlobalRefreshCadence(){
+  let targetSec=30;
+  try{
+    const urlParam=new URLSearchParams(location.search).get('refresh');
+    if(urlParam!==null&&urlParam.trim()!==''&&Number.isFinite(Number(urlParam))){
+      const r=await fetch('/api/settings/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refreshSeconds:Number(urlParam)})});
+      const d=await r.json();if(r.ok&&Number.isFinite(d.refreshSeconds))targetSec=d.refreshSeconds;
+    }else{
+      const r=await fetch('/api/settings/refresh');const d=await r.json();if(r.ok&&Number.isFinite(d.refreshSeconds))targetSec=d.refreshSeconds;
+    }
+  }catch{}
+  if(targetSec===0)setGlobalRefreshSeconds(0);else if(targetSec!==30)setGlobalRefreshSeconds(targetSec);
+  syncRefreshDropdown(targetSec);
+  restartAutoRefreshTimers(targetSec);
+  $('#global-refresh-select')?.addEventListener('change',async e=>{
+    const next=Number(e.target.value);
+    try{
+      const r=await fetch('/api/settings/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refreshSeconds:next})});
+      const d=await r.json();if(!r.ok)throw Error(d.error?.message||'刷新设置失败');
+      if(d.refreshSeconds===0)setGlobalRefreshSeconds(0);else if(d.refreshSeconds!==30)setGlobalRefreshSeconds(d.refreshSeconds);else setGlobalRefreshSeconds(null);
+      restartAutoRefreshTimers(d.refreshSeconds);
+      toast(d.refreshSeconds===0?'已暂停自动刷新 (0s)':`自动刷新间隔已设为 ${d.refreshSeconds} 秒`);
+    }catch(err){toast(err.message);}
+  });
+}
+setTimeout(()=>void initGlobalRefreshCadence(),600);setTimeout(()=>void refreshWatchlist(),1800);void pollAlerts();void pollTVStatus();
 }
 void initializeWorkspace();
-setInterval(()=>{if(document.visibilityState==='visible')void pollLiveCryptoQuotes();},4000);
-setInterval(()=>{if(document.visibilityState==='visible'){pollRound++;void refreshMarket(false);if(!liveStreamConnected?pollRound%2===0:pollRound%6===0)void refreshWatchlist();if(pollRound%3===0){void pollAlerts();void pollTVStatus();}}},5000);
 
 $('#utility-dialog').addEventListener('close',()=>{utilityCleanup();utilityCleanup=()=>{};});
 

@@ -2,7 +2,8 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleMarketRequest, handleDataSourceRequest, getMarketCatalog, fetchMarketBars, setTradingViewSessionProvider, clearMarketCache, liveQuoteHub } from './market-data.mjs';
+import { handleMarketRequest, handleDataSourceRequest, getMarketCatalog, fetchMarketBars, setTradingViewSessionProvider, clearMarketCache, liveQuoteHub, setGlobalRefreshGetter } from './market-data.mjs';
+import { parseStartupCliOptions, createRefreshController } from './refresh-config.mjs';
 import { createAlertService } from './server-alerts.mjs';
 import { tradingViewAuth, getTradingViewSession, onTradingViewSessionChange } from './tradingview-auth.mjs';
 import { createAIService } from './ai-service.mjs';
@@ -11,7 +12,10 @@ import { createWebAuth } from './web-auth.mjs';
 import { markWebSession } from './request-access.mjs';
 
 const root = process.env.GUANLAN_STATIC_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'prototype');
-const port = Number(process.env.PORT ?? 4173);
+const cliStartup = parseStartupCliOptions();
+const port = cliStartup.port;
+const refreshController = createRefreshController({ initialSeconds: cliStartup.refreshSeconds });
+setGlobalRefreshGetter(() => refreshController.get());
 const types = {'.webmanifest':'application/manifest+json','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
 const ai=createAIService();
 const webAuth=await createWebAuth();
@@ -37,7 +41,8 @@ const server = http.createServer(async (req,res) => {
       const origin=req.headers.origin;
       if((origin&&origin!==`http://${req.headers.host}`)||req.headers['sec-fetch-site']==='cross-site'||['POST','PUT','PATCH'].includes(req.method)&&!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')){res.writeHead(403,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:false,error:{message:'仅接受本机工作台的 JSON 请求'}}));return;}
     }
-    if(url.pathname==='/api/health'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({ok:true,app:'guanlan-research-terminal',version:4}));return;}
+    if(url.pathname==='/api/health'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({ok:true,app:'guanlan-research-terminal',version:4,refreshSeconds:refreshController.get()}));return;}
+    if(await refreshController.handle(req,res,url))return;
     if(url.pathname.startsWith('/api/tradingview/auth/')){if(await tradingViewAuth.handle(req,res,url))return;}
     if(await handleMarketRequest(req,res,url))return;
     if(await handleDataSourceRequest(req,res,url))return;

@@ -116,6 +116,8 @@ body.watch-detail-resizing canvas{pointer-events:none!important}
 .workspace-header{height:38px;padding:0 10px 0 0}
 .workspace-tab{padding:0 12px;font-size:13px;gap:6px}
 .workspace-actions{gap:10px}
+.refresh-select{height:26px;padding:0 7px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:500 12px var(--font);cursor:pointer}
+.refresh-select:hover{border-color:var(--mint)}
 .chart-toolbar{height:44px;padding:0 14px;gap:6px}
 .symbol-picker{padding:5px 9px;gap:8px}
 .symbol-picker strong{font-size:15px;font-weight:700}

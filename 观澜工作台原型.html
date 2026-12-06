@@ -130,6 +130,8 @@ body.watch-detail-resizing canvas{pointer-events:none!important}
 .workspace-header{height:38px;padding:0 10px 0 0}
 .workspace-tab{padding:0 12px;font-size:13px;gap:6px}
 .workspace-actions{gap:10px}
+.refresh-select{height:26px;padding:0 7px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:500 12px var(--font);cursor:pointer}
+.refresh-select:hover{border-color:var(--mint)}
 .chart-toolbar{height:44px;padding:0 14px;gap:6px}
 .symbol-picker{padding:5px 9px;gap:8px}
 .symbol-picker strong{font-size:15px;font-weight:700}
@@ -631,7 +633,7 @@ body.tv-mobile dialog.modal{width:100vw!important;max-width:100vw!important;max-
       <div class="nav-bottom"><div class="prototype-card"><span class="prototype-dot"></span>研究终端 <span>03</span></div><button class="nav-item" id="settings" aria-label="工作台设置" title="工作台设置"><span data-icon="settings"></span><span>工作台设置</span></button><div class="profile"><div class="avatar">F</div><span><b>个人工作空间</b><small>本地保存</small></span><span data-icon="chevron"></span></div></div>
     </aside>
     <main class="terminal">
-      <header class="workspace-header"><div class="workspace-tabs" role="tablist" aria-label="工作区"><button role="tab" aria-selected="true" class="workspace-tab active" data-workspace="global"><span data-icon="grid"></span>全球市场 <span class="tab-sub">4 charts</span></button><button role="tab" aria-selected="false" class="workspace-tab" data-workspace="compare"><span data-icon="layers"></span>跨资产比较</button><button class="icon-button" id="add-workspace-tab" aria-label="切换工作区" data-icon="plus"></button></div><div class="workspace-actions"><button class="demo-badge" id="refresh-market" title="刷新真实行情">刷新行情</button><button class="text-button" id="tv-account">TV 账户</button><button class="text-button" id="web-logout" hidden>退出登录</button><button class="text-button save-button" id="save-workspace" aria-label="保存工作区" title="保存工作区 · ⌘S"><span data-icon="save"></span><span>保存工作区</span></button><button class="icon-button" id="toggle-right" aria-label="收起研究侧栏" data-icon="panel"></button></div></header>
+      <header class="workspace-header"><div class="workspace-tabs" role="tablist" aria-label="工作区"><button role="tab" aria-selected="true" class="workspace-tab active" data-workspace="global"><span data-icon="grid"></span>全球市场 <span class="tab-sub">4 charts</span></button><button role="tab" aria-selected="false" class="workspace-tab" data-workspace="compare"><span data-icon="layers"></span>跨资产比较</button><button class="icon-button" id="add-workspace-tab" aria-label="切换工作区" data-icon="plus"></button></div><div class="workspace-actions"><select id="global-refresh-select" class="refresh-select" aria-label="自动刷新频率" title="自动刷新间隔（默认 30s；启动可传 --refresh-seconds 或 URL ?refresh= 控制）"><option value="30">刷新 30s</option><option value="1">刷新 1s</option><option value="3">刷新 3s</option><option value="5">刷新 5s</option><option value="10">刷新 10s</option><option value="60">刷新 60s</option><option value="0">暂停 0s</option></select><button class="demo-badge" id="refresh-market" title="刷新真实行情">刷新行情</button><button class="text-button" id="tv-account">TV 账户</button><button class="text-button" id="web-logout" hidden>退出登录</button><button class="text-button save-button" id="save-workspace" aria-label="保存工作区" title="保存工作区 · ⌘S"><span data-icon="save"></span><span>保存工作区</span></button><button class="icon-button" id="toggle-right" aria-label="收起研究侧栏" data-icon="panel"></button></div></header>
       <div class="market-ribbon" id="market-ribbon" aria-label="市场快览"></div>
       <div class="chart-toolbar">
         <button class="symbol-picker" id="open-symbol"><span data-icon="search"></span><strong id="active-symbol">SPX</strong><span data-icon="chevron"></span></button>
@@ -5919,6 +5921,20 @@ globalThis.Vela.registerLocale(zhHans);
   // prototype/refresh-policy.js
   var key = "guanlan.marketRefresh.v1";
   var REFRESH_DEFAULTS = { binance: 10, tradingview: 10, eastmoney: 60, yahoo: 60, custom: 30 };
+  var globalRefreshOverride = null;
+  function setGlobalRefreshSeconds(seconds) {
+    if (seconds === null || seconds === void 0) {
+      globalRefreshOverride = null;
+      return null;
+    }
+    const n = Number(seconds);
+    if (!Number.isFinite(n) || n !== 0 && (n < 1 || n > 3600)) return globalRefreshOverride;
+    globalRefreshOverride = n;
+    return globalRefreshOverride;
+  }
+  function getGlobalRefreshSeconds() {
+    return globalRefreshOverride;
+  }
   function refreshSeconds(source, declared = 0) {
     let saved2 = {};
     try {
@@ -5928,6 +5944,14 @@ globalThis.Vela.registerLocale(zhHans);
     const type = source?.startsWith("custom_") ? "custom" : source;
     const floor = type === "yahoo" ? 60 : type === "eastmoney" ? 30 : type === "custom" ? Math.max(5, Number(declared) || 5) : 5;
     return Math.max(floor, Math.min(300, Number(saved2[type]) || REFRESH_DEFAULTS[type] || 10));
+  }
+  function effectiveRefreshSeconds(source, declared = 0) {
+    if (globalRefreshOverride === 0) return Infinity;
+    if (globalRefreshOverride !== null) {
+      const type = source?.startsWith("custom_") ? "custom" : source;
+      return Math.max(type === "eastmoney" ? 15 : 1, Math.min(3600, globalRefreshOverride));
+    }
+    return refreshSeconds(source, declared);
   }
   function saveRefreshSettings(values) {
     const clean = {};
@@ -6106,7 +6130,7 @@ globalThis.Vela.registerLocale(zhHans);
   async function fetchBars(asset, timeframe = "1h", { source = preferredSource, limit = 1e3, force = false, from, to } = {}) {
     const key2 = marketKey(asset, timeframe, source), previous = snapshots.get(key2);
     const historical = from != null || to != null;
-    if (!force && !historical && previous && !previous.error && (previous.bars?.length >= Math.min(limit, previous.limits?.maxBars || limit) || previous.coverage?.requested >= limit) && Date.now() - previous.receivedAt < refreshSeconds(previous.source?.id, previous.limits?.refreshSeconds) * 1e3) return previous;
+    if (!force && !historical && previous && !previous.error && (previous.bars?.length >= Math.min(limit, previous.limits?.maxBars || limit) || previous.coverage?.requested >= limit) && Date.now() - previous.receivedAt < effectiveRefreshSeconds(previous.source?.id, previous.limits?.refreshSeconds) * 1e3) return previous;
     const requestKey = JSON.stringify([key2, limit, from ?? null, to ?? null]);
     if (pending.has(requestKey)) return pending.get(requestKey);
     const sequence = ++requestSequence, generation = cacheGeneration;
@@ -11966,7 +11990,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     }
   }
   function syncLiveStream(force = false) {
-    if (document.visibilityState !== "visible") {
+    if (document.visibilityState !== "visible" || getGlobalRefreshSeconds() === 0) {
       closeLiveStream();
       return;
     }
@@ -13604,27 +13628,93 @@ ${s.url}`).join("\n")}`)].join("\n\n"), title: result.question.slice(0, 80), sym
       }
     });
     void navigator.storage?.persist?.();
-    setTimeout(() => syncLiveStream(), 1200);
-    setTimeout(() => void pollLiveCryptoQuotes(), 2e3);
+    let cryptoPollTimer = null, marketPollTimer = null;
+    function syncRefreshDropdown(seconds) {
+      const sel = $("#global-refresh-select");
+      if (!sel) return;
+      const val = String(seconds);
+      if (![...sel.options].some((o) => o.value === val)) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = `\u5237\u65B0 ${val}s`;
+        sel.prepend(opt);
+      }
+      sel.value = val;
+    }
+    function restartAutoRefreshTimers(seconds) {
+      if (cryptoPollTimer) {
+        clearInterval(cryptoPollTimer);
+        cryptoPollTimer = null;
+      }
+      if (marketPollTimer) {
+        clearInterval(marketPollTimer);
+        marketPollTimer = null;
+      }
+      if (seconds === 0) {
+        closeLiveStream();
+        return;
+      }
+      const isCustom = seconds !== 30;
+      setGlobalRefreshSeconds(isCustom ? seconds : null);
+      syncLiveStream(true);
+      const cryptoMs = Math.max(1e3, Math.min(4e3, seconds * 1e3));
+      const marketMs = isCustom ? Math.max(1e3, seconds * 1e3) : 5e3;
+      cryptoPollTimer = setInterval(() => {
+        if (document.visibilityState === "visible") void pollLiveCryptoQuotes();
+      }, cryptoMs);
+      marketPollTimer = setInterval(() => {
+        if (document.visibilityState === "visible") {
+          pollRound++;
+          void refreshMarket(false);
+          if (!liveStreamConnected ? pollRound % 2 === 0 : pollRound % 6 === 0) void refreshWatchlist();
+          if (pollRound % 3 === 0) {
+            void pollAlerts();
+            void pollTVStatus();
+          }
+        }
+      }, marketMs);
+    }
+    async function initGlobalRefreshCadence() {
+      let targetSec = 30;
+      try {
+        const urlParam = new URLSearchParams(location.search).get("refresh");
+        if (urlParam !== null && urlParam.trim() !== "" && Number.isFinite(Number(urlParam))) {
+          const r = await fetch("/api/settings/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshSeconds: Number(urlParam) }) });
+          const d = await r.json();
+          if (r.ok && Number.isFinite(d.refreshSeconds)) targetSec = d.refreshSeconds;
+        } else {
+          const r = await fetch("/api/settings/refresh");
+          const d = await r.json();
+          if (r.ok && Number.isFinite(d.refreshSeconds)) targetSec = d.refreshSeconds;
+        }
+      } catch {
+      }
+      if (targetSec === 0) setGlobalRefreshSeconds(0);
+      else if (targetSec !== 30) setGlobalRefreshSeconds(targetSec);
+      syncRefreshDropdown(targetSec);
+      restartAutoRefreshTimers(targetSec);
+      $("#global-refresh-select")?.addEventListener("change", async (e) => {
+        const next = Number(e.target.value);
+        try {
+          const r = await fetch("/api/settings/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshSeconds: next }) });
+          const d = await r.json();
+          if (!r.ok) throw Error(d.error?.message || "\u5237\u65B0\u8BBE\u7F6E\u5931\u8D25");
+          if (d.refreshSeconds === 0) setGlobalRefreshSeconds(0);
+          else if (d.refreshSeconds !== 30) setGlobalRefreshSeconds(d.refreshSeconds);
+          else setGlobalRefreshSeconds(null);
+          restartAutoRefreshTimers(d.refreshSeconds);
+          toast(d.refreshSeconds === 0 ? "\u5DF2\u6682\u505C\u81EA\u52A8\u5237\u65B0 (0s)" : `\u81EA\u52A8\u5237\u65B0\u95F4\u9694\u5DF2\u8BBE\u4E3A ${d.refreshSeconds} \u79D2`);
+        } catch (err) {
+          toast(err.message);
+        }
+      });
+    }
+    setTimeout(() => void initGlobalRefreshCadence(), 600);
     setTimeout(() => void refreshWatchlist(), 1800);
     void pollAlerts();
     void pollTVStatus();
   }
   void initializeWorkspace();
-  setInterval(() => {
-    if (document.visibilityState === "visible") void pollLiveCryptoQuotes();
-  }, 4e3);
-  setInterval(() => {
-    if (document.visibilityState === "visible") {
-      pollRound++;
-      void refreshMarket(false);
-      if (!liveStreamConnected ? pollRound % 2 === 0 : pollRound % 6 === 0) void refreshWatchlist();
-      if (pollRound % 3 === 0) {
-        void pollAlerts();
-        void pollTVStatus();
-      }
-    }
-  }, 5e3);
   $("#utility-dialog").addEventListener("close", () => {
     utilityCleanup();
     utilityCleanup = () => {

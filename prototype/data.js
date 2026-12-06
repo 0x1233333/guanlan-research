@@ -1,5 +1,5 @@
 import {TIMEFRAMES} from './timeframes.js';
-import {refreshSeconds,proxyAccepted} from './refresh-policy.js';
+import {effectiveRefreshSeconds,proxyAccepted} from './refresh-policy.js';
 import {assetFromId} from './market-symbols.js';
 /** Market identities only. Prices and candles are supplied by the local market gateway. */
 export const ASSETS = [
@@ -59,7 +59,7 @@ function sameSeries(first,second){
 export async function fetchBars(asset,timeframe='1h',{source=preferredSource,limit=1000,force=false,from,to}={}){
   const key=marketKey(asset,timeframe,source), previous=snapshots.get(key);
   const historical=from!=null||to!=null;
-  if(!force&&!historical&&previous&&!previous.error&&(previous.bars?.length>=Math.min(limit,previous.limits?.maxBars||limit)||previous.coverage?.requested>=limit)&&Date.now()-previous.receivedAt<refreshSeconds(previous.source?.id,previous.limits?.refreshSeconds)*1000)return previous;
+  if(!force&&!historical&&previous&&!previous.error&&(previous.bars?.length>=Math.min(limit,previous.limits?.maxBars||limit)||previous.coverage?.requested>=limit)&&Date.now()-previous.receivedAt<effectiveRefreshSeconds(previous.source?.id,previous.limits?.refreshSeconds)*1000)return previous;
   const requestKey=JSON.stringify([key,limit,from??null,to??null]);
   if(pending.has(requestKey))return pending.get(requestKey);
   const sequence=++requestSequence,generation=cacheGeneration;

@@ -17,7 +17,15 @@ export { customSources, handleDataSourceRequest } from './market-data/custom-sou
 export { setTradingViewSessionProvider } from './market-data/tradingview.mjs';
 export { catalog } from './market-data/catalog.mjs';
 const cache=new Map(),pending=new Map();
-let cacheGeneration=0;
+let cacheGeneration=0,globalRefreshGetter=()=>30;
+export function setGlobalRefreshGetter(fn){if(typeof fn==='function')globalRefreshGetter=fn;}
+function serverCacheTtlMs(sourceId,to){
+  const g=Number(globalRefreshGetter());
+  const base=sourceId==='yahoo'?60000:sourceId==='eastmoney'?(to===undefined?30000:300000):1000;
+  if(!Number.isFinite(g)||g===30||g<=0)return base;
+  const scaled=Math.max(500,Math.floor(g*800));
+  return sourceId==='eastmoney'&&to===undefined?Math.max(15000,Math.min(base,scaled)):Math.min(base,scaled);
+}
 const names={tradingview:'TradingView',binance:'Binance',yahoo:'Yahoo Finance',eastmoney:'Eastmoney 东方财富'};
 const providers={tradingview:fetchTradingView,binance:fetchBinance,yahoo:fetchYahoo,eastmoney:fetchEastmoney};
 let active=0;const queue=[];
@@ -58,7 +66,7 @@ export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='au
   if(choices[0].proxy&&allowProxy!==true)throw new MarketError('PROXY_CONFIRMATION_REQUIRED',`${choices[0].proxyLabel}；仅在明确接受代理品种后使用`,409);
   const generation=cacheGeneration;
   const key=JSON.stringify([generation,asset,timeframe,limit,source,allowProxy,from,to]);const previous=cache.get(key);
-  if(!force&&previous&&Date.now()-previous.savedAt<(previous.value.source.id==='yahoo'?60000:previous.value.source.id==='eastmoney'?(to===undefined?30000:300000):1000))return structuredClone(previous.value);
+  if(!force&&previous&&Date.now()-previous.savedAt<serverCacheTtlMs(previous.value.source.id,to))return structuredClone(previous.value);
   if(pending.has(key))return structuredClone(await pending.get(key));
   const work=bounded(async()=>{
     const attempts=[];
