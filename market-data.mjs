@@ -17,8 +17,9 @@ export { customSources, handleDataSourceRequest } from './market-data/custom-sou
 export { setTradingViewSessionProvider } from './market-data/tradingview.mjs';
 export { catalog } from './market-data/catalog.mjs';
 const cache=new Map(),pending=new Map();
-let cacheGeneration=0,globalRefreshGetter=()=>30;
+let cacheGeneration=0,globalRefreshGetter=()=>30,activeCapturedStore=null;
 export function setGlobalRefreshGetter(fn){if(typeof fn==='function')globalRefreshGetter=fn;}
+export function setCapturedMarketStore(store){activeCapturedStore=store||null;}
 function serverCacheTtlMs(sourceId,to){
   const g=Number(globalRefreshGetter());
   const base=sourceId==='yahoo'?60000:sourceId==='eastmoney'?(to===undefined?30000:300000):1000;
@@ -90,6 +91,7 @@ export async function fetchMarketBars({asset,timeframe='1h',limit=160,source='au
         // Their original callers still receive the source actually used, but a
         // late response cannot become the new account's cached response.
         reportSourceHealth(mapping.id);
+        try{activeCapturedStore?.recordBars?.(value);}catch{}
         if(generation===cacheGeneration){cache.set(key,{savedAt:Date.now(),value});if(cache.size>256)cache.delete(cache.keys().next().value);}return value;
       }catch(error){reportSourceHealth(mapping.id,error);attempts.push({source:mapping.id,symbol:mapping.symbol,code:error.code||'SOURCE_ERROR',message:error.message});}
     }
@@ -104,7 +106,7 @@ export async function handleMarketRequest(req,res,url){
   try{
     if(url.pathname==='/api/market/stream'){liveQuoteHub.handleStream(req,res,url);return true;}
     if(url.pathname==='/api/market/logo'){await handleLogoRequest(res,url.searchParams.get('symbol'));return true;}
-    if(url.pathname==='/api/market/quotes'){reply(res,200,await fetchBatchQuotes(url.searchParams.get('binance')));return true;}
+    if(url.pathname==='/api/market/quotes'){const batch=await fetchBatchQuotes(url.searchParams.get('binance'));try{for(const q of Object.values(batch.quotes||{}))activeCapturedStore?.recordTick?.(q);}catch{}reply(res,200,batch);return true;}
     if(url.pathname==='/api/market/catalog')reply(res,200,await getMarketCatalog());
     else if(url.pathname==='/api/market/search')reply(res,200,await symbolSearch.search({query:url.searchParams.get('q')||'',source:url.searchParams.get('source')||'all',category:url.searchParams.get('category')||'all',limit:url.searchParams.get('limit')||50}));
     else if(url.pathname==='/api/embed/x-post')reply(res,200,await fetchXPost(url.searchParams.get('url')));

@@ -8,6 +8,7 @@ export function createLiveQuoteHub() {
   const tvState = new Map(), tvRaw = new Map(), bnState = new Map();
   let tvGeneration=0;let tvSocket = null, tvQuoteSession = null, tvBuffer = "", tvRetry = 0, tvRetryTimer = null, tvIdleTimer = null, tvConnecting = false, closed = false;
   let bnSocket = null, bnReqId = 1, bnRetry = 0, bnRetryTimer = null, bnIdleTimer = null, bnConnecting = false;
+  let onTickRecorded = null;
   const tvSubscribed = new Set(), bnSubscribed = new Set();
   const desiredTV = () => { const s = new Set(); for (const c of clients) for (const sym of c.tv) s.add(sym); return s; };
   const desiredBN = () => { const s = new Set(); for (const c of clients) for (const sym of c.bn) s.add(sym); return s; };
@@ -17,6 +18,7 @@ export function createLiveQuoteHub() {
     try { client.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}
   };
   const broadcast = (provider, symbol, quote) => {
+    try { onTickRecorded?.(quote); } catch {}
     for (const c of clients) {
       const hit = provider === "binance" ? c.bn.has(symbol) : c.tv.has(symbol);
       if (hit) writeSSE(c, "tick", quote);
@@ -235,5 +237,5 @@ export function createLiveQuoteHub() {
     try { bnSocket?.terminate(); } catch {}
     tvSocket = null; bnSocket = null;
   }
-  return { handleStream, close, resetTV };
+  return { handleStream, close, resetTV, setTickRecorder(fn) { onTickRecorded = typeof fn === 'function' ? fn : null; } };
 }

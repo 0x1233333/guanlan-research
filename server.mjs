@@ -2,7 +2,8 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleMarketRequest, handleDataSourceRequest, getMarketCatalog, fetchMarketBars, setTradingViewSessionProvider, clearMarketCache, liveQuoteHub, setGlobalRefreshGetter } from './market-data.mjs';
+import { handleMarketRequest, handleDataSourceRequest, getMarketCatalog, fetchMarketBars, setTradingViewSessionProvider, clearMarketCache, liveQuoteHub, setGlobalRefreshGetter, setCapturedMarketStore } from './market-data.mjs';
+import { createCapturedMarketStore } from './market-data/captured-store.mjs';
 import { parseStartupCliOptions, createRefreshController } from './refresh-config.mjs';
 import { createAlertService } from './server-alerts.mjs';
 import { tradingViewAuth, getTradingViewSession, onTradingViewSessionChange } from './tradingview-auth.mjs';
@@ -16,6 +17,9 @@ const cliStartup = parseStartupCliOptions();
 const port = cliStartup.port;
 const refreshController = createRefreshController({ initialSeconds: cliStartup.refreshSeconds });
 setGlobalRefreshGetter(() => refreshController.get());
+const capturedStore = createCapturedMarketStore();
+setCapturedMarketStore(capturedStore);
+liveQuoteHub.setTickRecorder(q => capturedStore.recordTick(q));
 const types = {'.webmanifest':'application/manifest+json','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
 const ai=createAIService();
 const webAuth=await createWebAuth();
@@ -43,6 +47,7 @@ const server = http.createServer(async (req,res) => {
     }
     if(url.pathname==='/api/health'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({ok:true,app:'guanlan-research-terminal',version:4,refreshSeconds:refreshController.get()}));return;}
     if(await refreshController.handle(req,res,url))return;
+    if(await capturedStore.handle(req,res,url))return;
     if(url.pathname.startsWith('/api/tradingview/auth/')){if(await tradingViewAuth.handle(req,res,url))return;}
     if(await handleMarketRequest(req,res,url))return;
     if(await handleDataSourceRequest(req,res,url))return;
@@ -60,6 +65,6 @@ const server = http.createServer(async (req,res) => {
 });
 server.listen(port,'127.0.0.1',()=>{alerts.start();const actualPort=server.address().port;console.log(`观澜服务已启动： http://127.0.0.1:${actualPort}`);process.parentPort?.postMessage({type:'ready',port:actualPort});});
 let closing=false;
-async function shutdown(){if(closing)return;closing=true;liveQuoteHub.close();server.close();await Promise.allSettled([alerts.stop(),tradingViewAuth.close(),ai.close()]);personalSync.close();webAuth.close();process.exit(0);}
+async function shutdown(){if(closing)return;closing=true;liveQuoteHub.close();capturedStore.close();server.close();await Promise.allSettled([alerts.stop(),tradingViewAuth.close(),ai.close()]);personalSync.close();webAuth.close();process.exit(0);}
 process.parentPort?.on('message',event=>{if(event.data?.type==='shutdown')void shutdown();});
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

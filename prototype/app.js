@@ -600,6 +600,10 @@ function updateCardFeed(index,c){
   if(!chartHoverTime.has(index))updateChartOHLCV(index,null);
   if(index===state.active)renderWatchDetail();
 }
+async function refreshCapturedBadge(){
+  const el=$('#captured-status-badge');if(!el)return;
+  try{const r=await fetch('/api/market/captured/summary');const s=await r.json();if(r.ok&&s.ok){el.textContent=`落盘 ${s.barSeriesCount}组/${s.totalTicks}Tick`;el.title=`已保存 ${s.totalBars} 根 K 线至 ${s.exportsDir}`;}}catch{}
+}
 async function loadChartData(index,instance,c,force=false){
   if(!instance||instance.loadingData)return;instance.loadingData=true;chartBusyCount++;
   try{
@@ -607,7 +611,7 @@ async function loadChartData(index,instance,c,force=false){
     if(instance.destroyed||chartInstances[index]!==instance)return;
     const main=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
     if(main?.bars?.length){const curA=assetById(c.assetId),lastBar=main.bars.at(-1);if(curA&&Number.isFinite(curA.price)&&Number.isFinite(curA.quoteTime)&&curA.quoteTime>=lastBar.time&&curA.price!==lastBar.close){applyLiveQuote(c.assetId,{provider:curA.quoteProvider||main.source?.id,price:curA.price,change:curA.quoteChange,changePercent:curA.change,time:curA.quoteTime},curA.quoteSource||'');}instance.update({bars:main.bars,sourceData:main,comparisons:c.comparisons.map(id=>({asset:assetById(id),bars:getBars(id,c.timeframe),sourceData:getSnapshot(id,c.timeframe)}))});}
-    updateCardFeed(index,c);updateRangeControls();if($('#watchlist-rows .watch-row'))updateWatchlistQuotesInPlace();else{renderRibbon();renderWatchlist();}if(bottomTab==='sources')renderBottom();
+    updateCardFeed(index,c);updateRangeControls();if($('#watchlist-rows .watch-row'))updateWatchlistQuotesInPlace();else{renderRibbon();renderWatchlist();}if(bottomTab==='sources')renderBottom();void refreshCapturedBadge();
     const failures=results.filter(r=>r.status==='rejected');$('.watchlist-foot>span:nth-child(2)').textContent=failures.length?'部分来源请求失败 · 查看数据来源':'真实报价 · 延迟依来源';
   }finally{instance.loadingData=false;chartBusyCount=Math.max(0,chartBusyCount-1);}
 }

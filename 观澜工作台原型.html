@@ -659,7 +659,7 @@ body.tv-mobile dialog.modal{width:100vw!important;max-width:100vw!important;max-
           <section class="ai-panel"><header><div class="section-title"><span class="ai-symbol" data-icon="spark"></span>研究</div><button class="icon-button" id="clear-research" aria-label="清除统计结果" title="清除统计结果" data-icon="refresh"></button></header><div class="ai-context"><span data-icon="layers"></span><span id="ai-context-label">基于当前 4 个市场 · 1H</span><span class="context-dot"></span></div><div class="research-tabs" role="tablist" aria-label="研究方式"><button data-research-tab="ai" role="tab" aria-selected="true">AI 投研</button><button data-research-tab="statistics" role="tab" aria-selected="false">行情统计</button></div><div id="ai-live-panel"></div><div id="ai-statistics-panel" hidden><div class="ai-scroll" id="ai-output"><div class="ai-welcome"><div class="prompt-list" id="prompt-list"></div></div></div><form class="ai-compose" id="ai-form"><label for="ai-input" class="sr-only">统计范围</label><textarea id="ai-input" hidden aria-hidden="true"></textarea><div class="compose-footer"><span><span data-icon="paperclip"></span>本地计算</span><button id="send-research" type="submit" aria-label="计算工作区统计"><span data-icon="spark"></span>计算统计</button></div></form></div></section>
         </aside>
       </div>
-      <footer class="statusbar"><div><span class="status-dot"></span>工作区就绪<span class="status-separator">/</span><span id="save-status">尚未保存</span><span class="status-separator">/</span><button id="offline-update" hidden>更新并重新加载</button><button id="sync-status" title="个人服务器同步设置">本机存储</button></div><div class="status-market"><a href="https://velacharts.dev" target="_blank" rel="noreferrer">Vela</a><i></i><span>UTC+8</span><i></i><span class="mint">本机行情</span><span class="status-separator">/</span><span>免费数据源</span></div></footer>
+      <footer class="statusbar"><div><span class="status-dot"></span>工作区就绪<span class="status-separator">/</span><span id="save-status">尚未保存</span><span class="status-separator">/</span><button id="offline-update" hidden>更新并重新加载</button><button id="sync-status" title="个人服务器同步设置">本机存储</button></div><div class="status-market"><a href="https://velacharts.dev" target="_blank" rel="noreferrer">Vela</a><i></i><span>UTC+8</span><i></i><span id="captured-status-badge" class="mint" title="自动保存至本地 data/captured/ SQLite 与 CSV">本机行情</span><span class="status-separator">/</span><span>免费数据源</span></div></footer>
     </main>
   </div>
   <section class="mobile-screen" id="mobile-alerts-view" aria-label="手机价格告警"></section>
@@ -11852,6 +11852,19 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     if (!chartHoverTime.has(index)) updateChartOHLCV(index, null);
     if (index === state.active) renderWatchDetail();
   }
+  async function refreshCapturedBadge() {
+    const el = $("#captured-status-badge");
+    if (!el) return;
+    try {
+      const r = await fetch("/api/market/captured/summary");
+      const s = await r.json();
+      if (r.ok && s.ok) {
+        el.textContent = `\u843D\u76D8 ${s.barSeriesCount}\u7EC4/${s.totalTicks}Tick`;
+        el.title = `\u5DF2\u4FDD\u5B58 ${s.totalBars} \u6839 K \u7EBF\u81F3 ${s.exportsDir}`;
+      }
+    } catch {
+    }
+  }
   async function loadChartData(index, instance, c, force = false) {
     if (!instance || instance.loadingData) return;
     instance.loadingData = true;
@@ -11875,6 +11888,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
         renderWatchlist();
       }
       if (bottomTab === "sources") renderBottom();
+      void refreshCapturedBadge();
       const failures = results.filter((r) => r.status === "rejected");
       $(".watchlist-foot>span:nth-child(2)").textContent = failures.length ? "\u90E8\u5206\u6765\u6E90\u8BF7\u6C42\u5931\u8D25 \xB7 \u67E5\u770B\u6570\u636E\u6765\u6E90" : "\u771F\u5B9E\u62A5\u4EF7 \xB7 \u5EF6\u8FDF\u4F9D\u6765\u6E90";
     } finally {
