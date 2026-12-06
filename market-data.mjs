@@ -8,6 +8,8 @@ import { ASSETS, SOURCES, TIMEFRAMES, catalog } from './market-data/catalog.mjs'
 import { MarketError, validateBars, quoteFromBars, nowSeconds } from './market-data/common.mjs';
 import { fetchTradingView } from './market-data/tradingview.mjs';
 import { fetchBinance } from './market-data/binance.mjs';
+import { fetchCoinbase } from './market-data/coinbase.mjs';
+import { fetchAlpaca } from './market-data/alpaca.mjs';
 import { fetchYahoo } from './market-data/yahoo.mjs';
 import { fetchEastmoney } from './market-data/eastmoney.mjs';
 import { fetchXPost } from './market-data/x-embed.mjs';
@@ -27,8 +29,8 @@ function serverCacheTtlMs(sourceId,to){
   const scaled=Math.max(500,Math.floor(g*800));
   return sourceId==='eastmoney'&&to===undefined?Math.max(15000,Math.min(base,scaled)):Math.min(base,scaled);
 }
-const names={tradingview:'TradingView',binance:'Binance',yahoo:'Yahoo Finance',eastmoney:'Eastmoney 东方财富'};
-const providers={tradingview:fetchTradingView,binance:fetchBinance,yahoo:fetchYahoo,eastmoney:fetchEastmoney};
+const names={tradingview:'TradingView',binance:'Binance',coinbase:'Coinbase Exchange',alpaca:'Alpaca IEX',yahoo:'Yahoo Finance',eastmoney:'Eastmoney 东方财富'};
+const providers={tradingview:fetchTradingView,binance:fetchBinance,coinbase:fetchCoinbase,alpaca:fetchAlpaca,yahoo:fetchYahoo,eastmoney:fetchEastmoney};
 let active=0;const queue=[];
 async function bounded(fn,priority=false){if(active>=10){if(queue.length>=80)throw new MarketError('MARKET_BUSY','行情请求较多，请稍后重试',429);await new Promise(resolve=>{const entry={resolve,priority};const at=priority?queue.findIndex(e=>!e.priority):-1;if(at<0)queue.push(entry);else queue.splice(at,0,entry);});}active++;try{return await fn();}finally{active--;queue.shift()?.resolve();}}
 export function clearMarketCache(){cacheGeneration++;cache.clear();pending.clear();}
