@@ -428,6 +428,40 @@ body.tv-mobile dialog.modal{width:100vw!important;max-width:100vw!important;max-
 .timeframe-menu button.active small{color:inherit}
 .timeframe-menu button.unavailable>span{color:var(--muted)}
 @media(max-width:800px){.timeframe-menu button{min-height:40px}}
+.intervals.tv-tf-host{display:inline-flex;align-items:center;gap:2px;min-width:0}
+.tv-tf-favs{display:inline-flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.tv-tf-favs[hidden]{display:none}
+.tv-tf-favs::-webkit-scrollbar{display:none}
+.intervals .tv-tf-btn{padding:5px 8px;border-radius:6px;font:500 13px/1.25 var(--font);color:var(--text);background:transparent;border:0;white-space:nowrap;flex:none;transition:background-color .12s ease,color .12s ease}
+.intervals .tv-tf-btn:hover{background:var(--raised)}
+.intervals .tv-tf-btn.active{background:#e0e3eb;color:#131722;font-weight:600}
+:root[data-theme="dark"] .intervals .tv-tf-btn.active{background:#2a2e39;color:#f0f3fa}
+.intervals .tv-tf-btn.unavailable{color:var(--dim)}
+.intervals.tv-tf-host #timeframe-button.tv-tf-trigger{min-width:auto;padding:5px 8px;gap:5px;border-radius:6px;font:500 13px/1.25 var(--font);color:var(--text)}
+.intervals.tv-tf-host.has-favs #timeframe-button.tv-tf-trigger{min-width:26px;width:26px;height:28px;padding:0;justify-content:center;gap:0;color:var(--muted)}
+.intervals.tv-tf-host #timeframe-button.tv-tf-trigger:hover{background:var(--raised);color:var(--text)}
+.intervals.tv-tf-host.has-favs #timeframe-button.tv-tf-trigger [data-timeframe-label]{display:none}
+.timeframe-menu.tv-tf-menu{padding:4px 0;border-radius:8px;min-width:210px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
+.tv-tf-sec{padding:2px 0;border-top:1px solid var(--line-soft)}
+.tv-tf-sec:first-child{border-top:0}
+.tv-tf-sec-head{display:flex;align-items:center;justify-content:space-between;width:100%;padding:7px 14px 5px;font:500 11px/1.2 var(--font);color:var(--dim);letter-spacing:.3px;background:transparent;border:0;cursor:pointer}
+.tv-tf-sec-head:hover{color:var(--muted)}
+.tv-tf-sec-head .tv-tf-caret{font-size:12px;transition:transform .12s ease}
+.tv-tf-sec.collapsed .tv-tf-sec-head .tv-tf-caret{transform:rotate(180deg)}
+.tv-tf-sec.collapsed .tv-tf-sec-list{display:none}
+.tv-tf-row{display:flex;align-items:center;padding:0 6px}
+.tv-tf-row .tv-tf-opt{flex:1;display:flex;align-items:center;justify-content:space-between;min-height:34px;padding:6px 10px;border-radius:6px;font:400 13.5px/1.3 var(--font);color:var(--text);background:transparent;border:0;text-align:left;cursor:pointer}
+.tv-tf-row .tv-tf-opt:hover,.tv-tf-row .tv-tf-opt:focus-visible{background:var(--raised);outline:0}
+.tv-tf-row .tv-tf-opt.active{background:#e0e3eb;color:#131722;font-weight:600}
+:root[data-theme="dark"] .tv-tf-row .tv-tf-opt.active{background:#2a2e39;color:#f0f3fa}
+.tv-tf-row .tv-tf-opt.unavailable>span{color:var(--dim)}
+.tv-tf-row .tv-tf-opt small{font-size:11px;color:var(--dim)}
+.tv-tf-star{flex:none;width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;font-size:13px;color:var(--dim);opacity:0;transition:opacity .1s ease,color .1s ease}
+.tv-tf-row:hover .tv-tf-star,.tv-tf-star.starred,.tv-tf-star:focus-visible{opacity:1}
+.tv-tf-star:hover{background:var(--raised);color:#f59e0b}
+.tv-tf-star.starred{color:#f59e0b}
+body.tv-mobile .intervals.tv-tf-host{max-width:calc(100vw - 140px)}
+body.tv-mobile .intervals .tv-tf-btn{padding:4px 7px;font-size:12.5px}
 </style>
   <style>.wl-managed.app-shell{grid-template-columns:var(--wl-nav-width,174px) minmax(0,1fr);min-height:0}
 .wl-managed .terminal{grid-column:2;grid-row:1;min-height:0}
@@ -5809,43 +5843,124 @@ globalThis.Vela.registerLocale(zhHans);
   var unsupportedTimeframeMessage = (source, timeframe) => `${source} \xB7 ${timeframeLabel(timeframe)}\uFF1A\u6CA1\u6709\u5BF9\u5E94\u5212\u5206\u7684\u6570\u636E`;
 
   // prototype/timeframe-picker.js
+  var FAV_STORAGE_KEY = "research.terminal.favTimeframes.v1";
+  var DEFAULT_FAVS = [];
+  var ALL_IDS = TIMEFRAME_OPTIONS.map((t) => t.id);
+  var SHORT_LABELS = { "1m": "1\u5206", "3m": "3\u5206", "5m": "5\u5206", "10m": "10\u5206", "15m": "15\u5206", "30m": "30\u5206", "1h": "1\u5C0F\u65F6", "4h": "4\u5C0F\u65F6", "1d": "\u5929", "3d": "3\u5929", "1w": "\u5468", "1mo": "\u6708", "3mo": "3\u6708", "6mo": "6\u6708", "1y": "12\u6708" };
+  var FULL_LABELS = { "1m": "1 \u5206\u949F", "3m": "3 \u5206\u949F", "5m": "5 \u5206\u949F", "10m": "10 \u5206\u949F", "15m": "15 \u5206\u949F", "30m": "30 \u5206\u949F", "1h": "1 \u5C0F\u65F6", "4h": "4 \u5C0F\u65F6", "1d": "1 \u5929", "3d": "3 \u5929", "1w": "1 \u5468", "1mo": "1 \u6708", "3mo": "3 \u6708", "6mo": "6 \u6708", "1y": "12 \u6708" };
+  var GROUPS = [
+    ["\u5206", ["1m", "3m", "5m", "10m", "15m", "30m"]],
+    ["\u5C0F\u65F6", ["1h", "4h"]],
+    ["\u5929", ["1d", "3d", "1w", "1mo", "3mo", "6mo", "1y"]]
+  ].map(([g, ids]) => [g, ids.filter((id) => ALL_IDS.includes(id))]).filter(([, ids]) => ids.length);
+  function loadFavs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FAV_STORAGE_KEY) || "null");
+      if (Array.isArray(raw)) return ALL_IDS.filter((id) => raw.includes(id));
+    } catch {
+    }
+    return [...DEFAULT_FAVS];
+  }
+  function saveFavs(favs) {
+    try {
+      localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify(favs));
+    } catch {
+    }
+  }
   function mountTimeframePicker(trigger, { onSelect }) {
+    const host = trigger.parentElement;
+    host?.classList.add("tv-tf-host");
+    trigger.classList.add("tv-tf-trigger");
+    const favBar = document.createElement("div");
+    favBar.className = "tv-tf-favs";
+    favBar.setAttribute("role", "group");
+    favBar.setAttribute("aria-label", "\u5E38\u7528\u5468\u671F");
+    trigger.before(favBar);
     const menu = document.createElement("div");
     menu.id = "timeframe-menu";
-    menu.className = "timeframe-menu";
+    menu.className = "timeframe-menu tv-tf-menu";
     menu.hidden = true;
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "\u56FE\u8868\u5468\u671F");
-    let group = "", current = "1h";
-    for (const t of TIMEFRAME_OPTIONS) {
-      if (group !== t.group) {
-        group = t.group;
-        const heading = document.createElement("div");
-        heading.className = "timeframe-group";
-        heading.textContent = group;
-        heading.setAttribute("role", "presentation");
-        menu.append(heading);
+    let current = "1h", supportedList = [...ALL_IDS], favs = loadFavs();
+    const optButtons = [];
+    for (const [gName, ids] of GROUPS) {
+      const sec = document.createElement("div");
+      sec.className = "tv-tf-sec";
+      const head = document.createElement("button");
+      head.type = "button";
+      head.className = "tv-tf-sec-head";
+      head.setAttribute("aria-expanded", "true");
+      head.innerHTML = `<span>${gName}</span><span class="tv-tf-caret" aria-hidden="true">\u2303</span>`;
+      const list = document.createElement("div");
+      list.className = "tv-tf-sec-list";
+      head.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const c = sec.classList.toggle("collapsed");
+        head.setAttribute("aria-expanded", String(!c));
+      });
+      for (const id of ids) {
+        const row = document.createElement("div");
+        row.className = "tv-tf-row";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tv-tf-opt";
+        btn.dataset.timeframe = id;
+        btn.setAttribute("role", "menuitemradio");
+        btn.tabIndex = -1;
+        const lbl = document.createElement("span");
+        lbl.textContent = FULL_LABELS[id] || timeframeLabel(id);
+        const note = document.createElement("small");
+        btn.append(lbl, note);
+        const star = document.createElement("button");
+        star.type = "button";
+        star.className = "tv-tf-star";
+        star.dataset.fav = id;
+        star.setAttribute("aria-label", `\u6536\u85CF ${FULL_LABELS[id] || id} \u5230\u9876\u90E8\u680F`);
+        star.title = "\u6536\u85CF\u5230\u9876\u90E8\u5468\u671F\u680F";
+        row.append(btn, star);
+        list.append(row);
+        optButtons.push(btn);
       }
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.timeframe = t.id;
-      button.setAttribute("role", "menuitemradio");
-      button.tabIndex = -1;
-      const label = document.createElement("span");
-      label.textContent = t.label;
-      button.append(label);
-      const note = document.createElement("small");
-      button.append(note);
-      menu.append(button);
+      sec.append(head, list);
+      menu.append(sec);
     }
     document.body.append(menu);
-    const buttons = [...menu.querySelectorAll("button")];
+    const renderFavBar = () => {
+      if (!favs.length) {
+        host?.classList.remove("has-favs");
+        favBar.hidden = true;
+        favBar.innerHTML = "";
+        return;
+      }
+      host?.classList.add("has-favs");
+      favBar.hidden = false;
+      const shown = ALL_IDS.filter((id) => favs.includes(id) || id === current);
+      favBar.innerHTML = shown.map((id) => {
+        const available = supportedList.includes(id), selected = id === current;
+        const cls = ["tv-tf-btn", selected ? "active" : "", !available ? "unavailable" : ""].filter(Boolean).join(" ");
+        return `<button type="button" class="${cls}" data-timeframe="${id}" aria-pressed="${selected}" title="${FULL_LABELS[id] || timeframeLabel(id)}${available ? "" : "\uFF08\u5F53\u524D\u6765\u6E90\u4E0D\u652F\u6301\uFF09"}">${SHORT_LABELS[id] || timeframeLabel(id)}</button>`;
+      }).join("");
+    };
+    const renderStars = () => {
+      for (const star of menu.querySelectorAll(".tv-tf-star")) {
+        const on = favs.includes(star.dataset.fav);
+        star.classList.toggle("starred", on);
+        star.textContent = on ? "\u2605" : "\u2606";
+        star.title = on ? "\u4ECE\u9876\u90E8\u5468\u671F\u680F\u79FB\u9664" : "\u6536\u85CF\u5230\u9876\u90E8\u5468\u671F\u680F";
+      }
+    };
+    favBar.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-timeframe]");
+      if (!b) return;
+      void onSelect(b.dataset.timeframe);
+    });
     const position = () => {
-      const r = trigger.getBoundingClientRect(), width = Math.min(250, innerWidth - 16);
+      const r = trigger.getBoundingClientRect(), width = Math.min(220, innerWidth - 16), x = host?.classList.contains("has-favs") ? r.right - width : r.left;
       menu.style.width = `${width}px`;
-      menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`;
+      menu.style.left = `${Math.max(8, Math.min(x, innerWidth - width - 8))}px`;
       menu.style.top = `${Math.min(r.bottom + 5, innerHeight - 90)}px`;
-      menu.style.maxHeight = `${Math.max(70, innerHeight - r.bottom - 16)}px`;
+      menu.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 16)}px`;
     };
     const close = (focus = false) => {
       menu.hidden = true;
@@ -5856,9 +5971,9 @@ globalThis.Vela.registerLocale(zhHans);
       menu.hidden = false;
       position();
       trigger.setAttribute("aria-expanded", "true");
-      const b = buttons.find((b2) => b2.dataset.timeframe === current) || buttons[0];
-      b.focus({ preventScroll: true });
-      b.scrollIntoView({ block: "nearest" });
+      const b = optButtons.find((b2) => b2.dataset.timeframe === current) || optButtons[0];
+      b?.focus({ preventScroll: true });
+      b?.scrollIntoView({ block: "nearest" });
     };
     trigger.addEventListener("click", () => menu.hidden ? open() : close());
     trigger.addEventListener("keydown", (e) => {
@@ -5868,6 +5983,16 @@ globalThis.Vela.registerLocale(zhHans);
       }
     });
     menu.addEventListener("click", (e) => {
+      const star = e.target.closest("button[data-fav]");
+      if (star) {
+        e.stopPropagation();
+        const id = star.dataset.fav;
+        favs = favs.includes(id) ? favs.filter((x) => x !== id) : ALL_IDS.filter((x) => favs.includes(x) || x === id);
+        saveFavs(favs);
+        renderStars();
+        renderFavBar();
+        return;
+      }
       const b = e.target.closest("button[data-timeframe]");
       if (!b) return;
       e.stopPropagation();
@@ -5875,15 +6000,15 @@ globalThis.Vela.registerLocale(zhHans);
       void onSelect(b.dataset.timeframe);
     });
     menu.addEventListener("keydown", (e) => {
-      const i = buttons.indexOf(document.activeElement);
+      const i = optButtons.indexOf(document.activeElement);
       let next;
-      if (e.key === "ArrowDown") next = (i + 1) % buttons.length;
-      if (e.key === "ArrowUp") next = (i + buttons.length - 1) % buttons.length;
+      if (e.key === "ArrowDown") next = (i + 1) % optButtons.length;
+      if (e.key === "ArrowUp") next = (i + optButtons.length - 1) % optButtons.length;
       if (e.key === "Home") next = 0;
-      if (e.key === "End") next = buttons.length - 1;
+      if (e.key === "End") next = optButtons.length - 1;
       if (next !== void 0) {
         e.preventDefault();
-        buttons[next].focus();
+        optButtons[next]?.focus();
       }
       if (e.key === "Escape") {
         e.preventDefault();
@@ -5901,18 +6026,24 @@ globalThis.Vela.registerLocale(zhHans);
     window.addEventListener("scroll", (e) => {
       if (!menu.hidden && !menu.contains(e.target)) position();
     }, true);
+    renderStars();
+    renderFavBar();
     return { close, update(value, supported) {
       current = value;
-      trigger.querySelector("[data-timeframe-label]").textContent = timeframeLabel(value);
-      trigger.setAttribute("aria-label", `\u56FE\u8868\u5468\u671F ${timeframeLabel(value)}`);
-      for (const b of buttons) {
-        const available = supported.includes(b.dataset.timeframe), selected = b.dataset.timeframe === value;
+      supportedList = Array.isArray(supported) ? supported : [...ALL_IDS];
+      const lblEl = trigger.querySelector("[data-timeframe-label]");
+      if (lblEl) lblEl.textContent = SHORT_LABELS[value] || timeframeLabel(value);
+      trigger.setAttribute("aria-label", `\u66F4\u591A\u5468\u671F \xB7 \u5F53\u524D ${FULL_LABELS[value] || timeframeLabel(value)}`);
+      trigger.title = `\u66F4\u591A\u5468\u671F\uFF08\u5F53\u524D ${FULL_LABELS[value] || timeframeLabel(value)}\uFF09`;
+      for (const b of optButtons) {
+        const available = supportedList.includes(b.dataset.timeframe), selected = b.dataset.timeframe === value;
         b.classList.toggle("active", selected);
         b.classList.toggle("unavailable", !available);
         b.setAttribute("aria-checked", String(selected));
         b.querySelector("small").textContent = available ? "" : "\u65E0\u6B64\u5468\u671F";
-        b.title = available ? timeframeLabel(b.dataset.timeframe) : "\u6CA1\u6709\u5BF9\u5E94\u5212\u5206\u7684\u6570\u636E";
+        b.title = available ? FULL_LABELS[b.dataset.timeframe] || timeframeLabel(b.dataset.timeframe) : "\u6CA1\u6709\u5BF9\u5E94\u5212\u5206\u7684\u6570\u636E";
       }
+      renderFavBar();
     } };
   }
 
