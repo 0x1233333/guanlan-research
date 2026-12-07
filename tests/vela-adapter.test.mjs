@@ -36,13 +36,15 @@ class FakeWorkspace extends Events {
       toolDefaults: () => defaults, setToolDefaults(value) { defaults = value; },
       updateMany(patches) { for (const { id, patch } of patches) this.update(id, patch); },
       update(id, patch) { doc.drawings = doc.drawings.map(item => item.id === id ? { ...item, ...patch } : item); chart.emit('drawing:edited', { id }); },
+      lock(id, locked) { this.update(id, { locked: Boolean(locked) }); },
+      remove(id) { doc.drawings = doc.drawings.filter(item => item.id !== id); chart.emit('drawing:removed', { id }); },
       clear() { doc.drawings = []; },
     };
     chart.dataBars = options.data; chart.range = options.data.length ? { from: options.data[0].time, to: options.data.at(-1).time } : null;
     chart.handles = []; chart.market = { symbol: options.symbol, timeframe: options.timeframe };
     chart.indicators = () => chart.handles;
     chart.addNativeIndicator = (type, { inputs = {} } = {}) => {
-      const handle = { id: `i${Math.random()}`, nativeType: type, inputValues: () => clone(inputs), remove() { chart.handles = chart.handles.filter(item => item !== handle); } };
+      const handle = { id: `i${Math.random()}`, nativeType: type, visible: true, setVisible(v) { handle.visible = Boolean(v); }, inputValues: () => clone(inputs), remove() { chart.handles = chart.handles.filter(item => item !== handle); } };
       chart.handles.push(handle); return handle;
     };
     const features = new Map();
@@ -413,4 +415,39 @@ test('incremental refresh only pushes a compatible tail; corrected history reloa
  const tail=bars.map(b=>({...b}));tail.at(-1).close+=1;surface.update({bars:tail});await surface.ready();assert.equal(reloads,0);assert.equal(pushed.length,1);
  const corrected=tail.map(b=>({...b}));corrected[2].close+=1;surface.update({bars:corrected});await surface.ready();assert.equal(reloads,1);assert.deepEqual(restored,view);assert.equal(surface.chart.dataBars[2].close,corrected[2].close);
  surface.destroy();
+});
+
+test('toggleLockDrawings, toggleHideIndicators, removeDrawings and removeIndicators respect pricealert and locked filter', async () => {
+  const events = [];
+  const { surface, bars } = make({
+    showMA: true,
+    onLockDrawingsChange: (locked, count) => events.push(['lock', locked, count]),
+    onHideIndicatorsChange: (hidden, count) => events.push(['hideInd', hidden, count]),
+    onIndicatorsChange: (info) => events.push(['ind', info]),
+  });
+  await surface.ready();
+  surface.chart.drawings.add('trendline', { anchors: [{ time: bars[0].time * 1000, price: 100 }, { time: bars[5].time * 1000, price: 105 }] });
+  surface.chart.drawings.add('hline', { anchors: [{ time: bars[2].time * 1000, price: 102 }] });
+  surface.chart.drawings.add('pricealert', { anchors: [{ time: bars[3].time * 1000, price: 103 }] });
+  assert.equal(surface.getUserDrawings().length, 2);
+
+  assert.equal(surface.toggleLockDrawings(), true);
+  assert.ok(surface.getUserDrawings().every(d => d.locked === true));
+  assert.equal(Boolean(surface.getDrawingList().find(d => d.type === 'pricealert').locked), false);
+
+  assert.equal(surface.removeDrawings({ includeLocked: false }), 0);
+  assert.equal(surface.getUserDrawings().length, 2);
+
+  assert.equal(surface.removeDrawings({ includeLocked: true }), 2);
+  assert.equal(surface.getUserDrawings().length, 0);
+  assert.equal(surface.getDrawingList().filter(d => d.type === 'pricealert').length, 1);
+
+  assert.equal(surface.toggleHideIndicators(), true);
+  assert.equal(surface.getTechnicalIndicators()[0].visible, false);
+
+  assert.equal(surface.removeIndicators(), 1);
+  assert.equal(surface.getTechnicalIndicators().length, 0);
+  assert.equal(surface.options.showMA, false);
+  assert.deepEqual(events.at(-1), ['ind', { removed: 1, showMA: false }]);
+  surface.destroy();
 });
