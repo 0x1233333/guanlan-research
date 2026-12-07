@@ -20,11 +20,11 @@ test('deriveLiveCandleFromQuote updates active intraday and calendar candles wit
   assert.equal(down.isNewBucket, false);
   assert.deepEqual(down.bar, { time: 1700000000, open: 100, high: 105, low: 95.25, close: 95.25, volume: 42 });
 
-  // Next 1h bucket: opens new provisional bar at exact bucket boundary
+  // A new bucket requests authoritative OHLCV rather than inventing a candle.
   const next = deriveLiveCandleFromQuote(baseBar, { price: 109, time: 1700003615 }, '1h', 'UTC');
-  assert.equal(next.changed, true);
+  assert.equal(next.changed, false);
   assert.equal(next.isNewBucket, true);
-  assert.deepEqual(next.bar, { time: 1700003600, open: 109, high: 109, low: 109, close: 109, volume: 0 });
+  assert.equal(next.bar, baseBar);
 
   // Stale quote before lastBar.time is ignored
   const stale = deriveLiveCandleFromQuote(baseBar, { price: 200, time: 1699999000 }, '1h', 'UTC');
@@ -55,10 +55,10 @@ test('deriveLiveCandleFromQuote respects exchange calendar boundaries for 1D, 1W
     '1d',
     'America/New_York',
   );
-  assert.equal(nextDay.changed, true);
+  assert.equal(nextDay.changed, false);
   assert.equal(nextDay.isNewBucket, true);
-  assert.ok(nextDay.bar.time > dailyBar.time);
-  assert.equal(nextDay.bar.close, 110);
+  assert.equal(nextDay.bar, dailyBar);
+  assert.equal(nextDay.bar.close, 102);
 
   // Weekly, Monthly, Quarterly, Semi-annual, Yearly same-period vs rollover
   for (const [tf, sameIso, nextIso] of [
@@ -73,7 +73,7 @@ test('deriveLiveCandleFromQuote respects exchange calendar boundaries for 1D, 1W
     assert.equal(inPeriod.bar.close, 109, tf);
     const rolled = deriveLiveCandleFromQuote(dailyBar, { price: 112, time: Math.floor(Date.parse(nextIso) / 1000) }, tf, 'America/New_York');
     assert.equal(rolled.isNewBucket, true, tf);
-    assert.equal(rolled.bar.close, 112, tf);
+    assert.equal(rolled.bar, dailyBar, tf);
   }
 });
 

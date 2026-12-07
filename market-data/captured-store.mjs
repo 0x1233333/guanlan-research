@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
@@ -73,7 +74,7 @@ export function createCapturedMarketStore({
 
   function writeCsvAtomic(targetPath, header, rows) {
     const tmp = `${targetPath}.tmp-${process.pid}-${Date.now()}`;
-    const lines = [header, ...rows.map(cols => cols.map(v => (v === null || v === undefined ? '' : String(v))).join(','))];
+    const lines = [header, ...rows.map(cols => cols.map(v => {const text=v==null?'':String(v);return /[",\n\r]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;}).join(','))];
     writeFileSync(tmp, `${lines.join('\n')}\n`, 'utf8');
     renameSync(tmp, targetPath);
   }
@@ -86,7 +87,7 @@ export function createCapturedMarketStore({
       ORDER BY bar_time ASC
     `).all(provider, symbol, timeframe);
     if (!rows.length) return null;
-    const file = path.join(exportsDir, 'bars', `${safeSlug(provider)}__${safeSlug(symbol)}__${safeSlug(timeframe)}.csv`);
+    const file = path.join(exportsDir, 'bars', `${safeSlug(provider)}__${safeSlug(symbol)}__${safeSlug(timeframe)}__${createHash('sha256').update(JSON.stringify([provider,symbol,timeframe])).digest('hex').slice(0,10)}.csv`);
     writeCsvAtomic(
       file,
       'time,iso_utc,open,high,low,close,volume,asset_id,provider,symbol,timeframe,fetched_at',
@@ -145,7 +146,7 @@ export function createCapturedMarketStore({
       try { exportSeriesCsv(provider, symbol, timeframe); } catch {}
       const q = snapshot.quote;
       if (q && q.timeMeaning === 'quote' && Number.isFinite(Number(q.price)) && Number(q.price) > 0) {
-        recordTick({ provider, symbol, price: Number(q.price), time: q.time });
+        recordTick({ provider:q.provider||provider, symbol, price: Number(q.price), time: q.time });
       }
     }
     return count;
@@ -157,7 +158,7 @@ export function createCapturedMarketStore({
     const symbol = String(quote.symbol || '').trim().toUpperCase();
     if (!symbol) return false;
     const price = Number(quote.price);
-    const qTime = Number.isFinite(Number(quote.time)) ? Math.floor(Number(quote.time)) : null;
+    const qTime = quote.time!=null&&Number.isFinite(Number(quote.time)) ? Math.floor(Number(quote.time)) : null;
     const sig = `${provider}:${symbol}:${price}:${qTime ?? ''}`;
     if (lastQuoteBySym.get(`${provider}:${symbol}`) === sig) return false;
     lastQuoteBySym.set(`${provider}:${symbol}`, sig);
@@ -165,9 +166,9 @@ export function createCapturedMarketStore({
       provider,
       symbol,
       price,
-      Number.isFinite(Number(quote.volume)) ? Number(quote.volume) : null,
+      quote.volume!=null&&Number.isFinite(Number(quote.volume)) ? Number(quote.volume) : null,
       qTime,
-      Number.isFinite(Number(quote.receivedAt)) ? Math.floor(Number(quote.receivedAt)) : nowSeconds(),
+      quote.receivedAt!=null&&Number.isFinite(Number(quote.receivedAt)) ? Math.floor(Number(quote.receivedAt)) : nowSeconds(),
     );
     return true;
   }

@@ -115,3 +115,12 @@ test('bar-replay controller slices bars, steps forward/backward cleanly, and res
     dom.restore();
   }
 });
+
+test('exiting while a replay cut is pending never publishes a stale cut or restores replay UI',async()=>{
+ const dom=fakeDom();try{
+  let release;const changes=[],bars=Array.from({length:5},(_,i)=>({time:1700000000+i*3600,open:1,high:2,low:1,close:2}));
+  const inst={getPlotElement:()=>dom.plot,getBarX:()=>20,cancelDrawing(){},setReplayBars:(_b,o)=>o.replay===false?Promise.resolve():new Promise(r=>{release=r;})};
+  const replay=createBarReplayController({getActiveIndex:()=>0,getConfig:()=>({assetId:'btc',timeframe:'1h'}),getInstance:()=>inst,getSnapshot:()=>({bars}),formatTime:String,onBarsChanged:(_i,b)=>changes.push(b)});
+  replay.startPick();const cut=replay.cutAt(2);await replay.exit();release();await cut;assert.equal(replay.isActive(),false);assert.deepEqual(changes,[null]);
+ }finally{dom.restore();}
+});

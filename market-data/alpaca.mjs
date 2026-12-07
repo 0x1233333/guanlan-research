@@ -38,7 +38,7 @@ export async function fetchAlpaca({ mapping, timeframe, limit = 500, from, to, e
     Accept: 'application/json',
     'User-Agent': 'Mozilla/5.0',
   };
-  const nowMs = Date.now();
+  const nowMs = to!==undefined?to*1000:Date.now();
   const lookbackDays = ['1d', '1w', '1mo', '3mo', '6mo', '1y'].includes(timeframe) ? 1825 : 30;
   const startIso = from !== undefined
     ? new Date(from * 1000).toISOString()
@@ -46,6 +46,7 @@ export async function fetchAlpaca({ mapping, timeframe, limit = 500, from, to, e
   const params = new URLSearchParams({
     timeframe: ALPACA_TF_MAP[timeframe] || '1Day',
     adjustment: 'split',
+    sort: 'desc',
     feed: 'iex',
     start: startIso,
     limit: String(timeframe === '1y' ? Math.min(5000, limit * 12 + 12) : Math.min(5000, Math.max(limit, 200))),
@@ -97,7 +98,7 @@ export async function fetchAlpaca({ mapping, timeframe, limit = 500, from, to, e
     const prevClose = finite(prevDaily?.c);
     const change = prevClose !== null ? tradePrice - prevClose : null;
     const changePercent = prevClose ? (change / prevClose) * 100 : null;
-    quote = { price: tradePrice, change, changePercent, time: tradeTime, timeMeaning: 'quote', basis };
+    quote = { provider:basis.startsWith('Finnhub')?'finnhub':'alpaca', price: tradePrice, change, changePercent, time: tradeTime, timeMeaning: 'quote', basis };
   }
 
   return {
@@ -106,7 +107,7 @@ export async function fetchAlpaca({ mapping, timeframe, limit = 500, from, to, e
     quote,
     delay: { status: 'realtime', seconds: 0, label: 'Alpaca Market Data v2 IEX · 实时拆股复权' },
     limits: { maxBars: 1000, history: '美股/ETF 免费 IEX 实时流与多年拆股复权历史（200 req/min）', refreshSeconds: 5 },
-    warnings: ['使用拆股复权（split-adjusted）口径，与真实挂单与止损价格一致；成交量为 IEX 交易所撮合量。'],
+    warnings: [...(quote?.provider==='finnhub'?['最新报价来自 Finnhub，历史 K 线来自 Alpaca IEX；不将跨来源报价投影为 IEX 蜡烛。']:[]),'使用拆股复权历史价格，历史价格不能直接视作当时真实挂单价格；成交量仅为 IEX 撮合量。'],
     url: `https://finance.yahoo.com/quote/${sym}/`,
     instrument: `${mapping.symbol} 美股/ETF`,
     access: 'account',

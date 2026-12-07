@@ -27,7 +27,7 @@ function serverCacheTtlMs(sourceId,to){
   const base=sourceId==='yahoo'?60000:sourceId==='eastmoney'?(to===undefined?30000:300000):1000;
   if(!Number.isFinite(g)||g===30||g<=0)return base;
   const scaled=Math.max(500,Math.floor(g*800));
-  return sourceId==='eastmoney'&&to===undefined?Math.max(15000,Math.min(base,scaled)):Math.min(base,scaled);
+  return ['eastmoney','yahoo'].includes(sourceId)?base:Math.min(base,scaled);
 }
 const names={tradingview:'TradingView',binance:'Binance',coinbase:'Coinbase Exchange',alpaca:'Alpaca IEX',yahoo:'Yahoo Finance',eastmoney:'Eastmoney 东方财富'};
 const providers={tradingview:fetchTradingView,binance:fetchBinance,coinbase:fetchCoinbase,alpaca:fetchAlpaca,yahoo:fetchYahoo,eastmoney:fetchEastmoney};

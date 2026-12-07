@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp,readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createCapturedMarketStore } from '../market-data/captured-store.mjs';
@@ -48,7 +48,7 @@ test('captured market store persists OHLCV bars and live ticks to SQLite WAL and
   assert.equal(bars[1].close, 36950);
   assert.equal(bars[1].high, 37000);
 
-  const csvText = await readFile(path.join(dir, 'exports', 'bars', 'BINANCE__BTCUSDT__1H.csv'), 'utf8');
+  const csvText = await readFile(path.join(dir, 'exports', 'bars', (await readdir(path.join(dir,'exports','bars'))).find(f=>f.startsWith('BINANCE__BTCUSDT__1H__'))), 'utf8');
   assert.match(csvText, /36950/);
 
   // Verify HTTP handler routes

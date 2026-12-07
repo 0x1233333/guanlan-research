@@ -52,9 +52,9 @@ test('createRefreshController handles GET and POST /api/settings/refresh and eff
   try {
     setGlobalRefreshSeconds(3);
     assert.equal(getGlobalRefreshSeconds(), 3);
-    assert.equal(effectiveRefreshSeconds('binance'), 3);
-    assert.equal(effectiveRefreshSeconds('yahoo'), 3);
-    assert.equal(effectiveRefreshSeconds('eastmoney'), 15, 'Eastmoney retains 15s anti-ban floor');
+    assert.equal(effectiveRefreshSeconds('binance'), 5);
+    assert.equal(effectiveRefreshSeconds('yahoo'), 60);
+    assert.equal(effectiveRefreshSeconds('eastmoney'), 30, 'Eastmoney retains 30s anti-ban floor');
     setGlobalRefreshSeconds(0);
     assert.equal(effectiveRefreshSeconds('binance'), Infinity);
   } finally {

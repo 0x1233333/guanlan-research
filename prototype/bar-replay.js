@@ -36,7 +36,7 @@ export function createBarReplayController(host) {
     hoverIdx: null,
   };
 
-  let barEl = null, overlayEl = null, pickCleanup = null, busy = false;
+  let barEl = null, overlayEl = null, pickCleanup = null, busy = false, generation = 0;
 
   const isPicking = () => st.mode === 'picking';
   const isActive = () => st.mode !== 'idle';
@@ -180,11 +180,12 @@ export function createBarReplayController(host) {
   };
 
   const startPick = () => {
+    if(busy)return false;
     const idx = host.getActiveIndex();
     const c = host.getConfig(idx), inst = host.getInstance(idx), snap = host.getSnapshot(idx);
     const bars = snap?.bars || inst?.options?.bars || [];
     if (!c || !inst || bars.length < 2) { host.toast?.('当前图表 K 线数据不足，请等待加载完成'); return false; }
-    stopTimer(); removeOverlay();
+    generation++;stopTimer(); removeOverlay();
     if (barEl) barEl.hidden = true;
     st.mode = 'picking';
     st.chartIndex = idx;
@@ -202,7 +203,7 @@ export function createBarReplayController(host) {
 
   const cutAt = async (index) => {
     if (busy || !st.fullBars.length) return;
-    busy = true;
+    busy = true;const operation=generation;
     try {
       stopTimer(); removeOverlay();
       st.cursor = Math.max(0, Math.min(st.fullBars.length - 1, index));
@@ -211,6 +212,7 @@ export function createBarReplayController(host) {
       const sliced = st.fullBars.slice(0, st.cursor + 1);
       const inst = host.getInstance(st.chartIndex);
       await inst?.setReplayBars?.(sliced, { rightOffset: 12 });
+      if(operation!==generation)return;
       host.onBarsChanged?.(st.chartIndex, sliced);
       renderBar();
       notifyState();
@@ -227,7 +229,7 @@ export function createBarReplayController(host) {
     st.cursor += 1;
     const bar = st.fullBars[st.cursor];
     const inst = host.getInstance(st.chartIndex);
-    inst?.applyLiveBar?.(bar);
+    inst?.applyLiveBar?.(bar,{replay:true});
     inst?.ensureBarVisible?.(bar.time);
     host.onBarsChanged?.(st.chartIndex, st.fullBars.slice(0, st.cursor + 1));
     renderBar();
@@ -238,13 +240,14 @@ export function createBarReplayController(host) {
     if (busy || (st.mode !== 'playing' && st.mode !== 'paused')) return false;
     if (st.mode === 'playing') pause();
     if (st.cursor <= 0) { host.toast?.('已是第一根 K 线'); return false; }
-    busy = true;
+    busy = true;const operation=generation;
     try {
       st.cursor -= 1;
       const sliced = st.fullBars.slice(0, st.cursor + 1);
       const inst = host.getInstance(st.chartIndex);
       const rightOffset = inst?.captureViewport?.()?.rightOffset;
       await inst?.setReplayBars?.(sliced, { rightOffset });
+      if(operation!==generation)return;
       host.onBarsChanged?.(st.chartIndex, sliced);
       renderBar();
       return true;
@@ -275,7 +278,7 @@ export function createBarReplayController(host) {
 
   const repick = async () => {
     if (busy || (st.mode !== 'playing' && st.mode !== 'paused')) return;
-    busy = true;
+    busy = true;const operation=generation;
     try {
       pause();
       st.prevCursor = st.cursor;
@@ -283,6 +286,7 @@ export function createBarReplayController(host) {
       if (barEl) barEl.hidden = true;
       const inst = host.getInstance(st.chartIndex);
       await inst?.setReplayBars?.(st.fullBars, { rightOffset: 8 });
+      if(operation!==generation)return;
       attachPicker();
       notifyState();
       host.toast?.('请点击新的回放起点 K 线');
@@ -300,6 +304,7 @@ export function createBarReplayController(host) {
   };
 
   const exit = async ({ silent = false, skipRestore = false } = {}) => {
+    generation++;
     const prevIdx = st.chartIndex;
     const wasActive = st.mode !== 'idle';
     const hadCut = st.mode === 'playing' || st.mode === 'paused' || st.prevCursor !== null;
@@ -310,10 +315,10 @@ export function createBarReplayController(host) {
     if (prevIdx !== null && hadCut && !skipRestore) {
       const inst = host.getInstance(prevIdx);
       const latest = host.getSnapshot(prevIdx)?.bars || fallbackBars;
-      if (inst && !inst.destroyed && latest?.length) await inst.setReplayBars?.(latest, { rightOffset: 6 });
+      if (inst && !inst.destroyed && latest?.length) await inst.setReplayBars?.(latest, { rightOffset: 6, replay:false, sourceData:host.getSnapshot(prevIdx) });
       host.onBarsChanged?.(prevIdx, null);
     }
-    if (wasActive) notifyState();
+    if (wasActive) {notifyState();host.onExit?.(prevIdx); }
     if (wasActive && !silent) host.toast?.('已退出 K 线回放，恢复实时行情');
   };
 

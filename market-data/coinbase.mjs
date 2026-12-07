@@ -1,10 +1,10 @@
 import { SOURCE_TIMEFRAMES, unsupportedTimeframeMessage } from '../prototype/timeframes.js';
 import { MarketError, fetchJSON, finite, aggregateFourHours, validateBars } from './common.mjs';
 
-function aggregateBuckets(bars, stepSec) {
+function aggregateBuckets(bars, stepSec, offset=0) {
   const groups = new Map();
   for (const b of bars) {
-    const key = Math.floor(b.time / stepSec) * stepSec;
+    const key = Math.floor((b.time-offset) / stepSec) * stepSec+offset;
     let g = groups.get(key);
     if (!g) {
       g = { ...b, time: key };
@@ -26,10 +26,10 @@ export async function fetchCoinbase({ mapping, timeframe, limit = 300, from, to 
   const gran = { '1m': 60, '5m': 300, '15m': 900, '30m': 900, '1h': 3600, '4h': 3600, '1d': 86400, '1w': 86400 }[timeframe];
   const base = `https://api.exchange.coinbase.com/products/${encodeURIComponent(mapping.symbol)}`;
   const candleParams = new URLSearchParams({ granularity: String(gran) });
-  if (from !== undefined && to !== undefined) {
-    candleParams.set('start', new Date(from * 1000).toISOString());
-    candleParams.set('end', new Date(to * 1000).toISOString());
-  }
+  // Coinbase accepts at most 300 base candles. Backfill callers often supply only to.
+  const end=to??Math.floor(Date.now()/1000),start=Math.max(from??0,end-gran*300);
+  candleParams.set('start',new Date(start*1000).toISOString());
+  candleParams.set('end',new Date((end-1)*1000).toISOString());
   const [rows, ticker] = await Promise.all([
     fetchJSON(`${base}/candles?${candleParams}`),
     fetchJSON(`${base}/ticker`).catch(() => null),
@@ -47,8 +47,8 @@ export async function fetchCoinbase({ mapping, timeframe, limit = 300, from, to 
     bars = aggregateFourHours(bars);
     warnings.push('4 小时柱由 Coinbase 真实 1 小时柱按 UTC 4 小时桶聚合。');
   } else if (timeframe === '1w') {
-    bars = aggregateBuckets(bars, 604800);
-    warnings.push('周线由 Coinbase 真实日线聚合。');
+    bars = aggregateBuckets(bars, 604800, 4*86400);
+    warnings.push('周线由 Coinbase 真实日线按 UTC 周一聚合；首尾周可能不完整。');
   }
   const price = finite(ticker?.price);
   const tTime = ticker?.time ? Math.floor(Date.parse(ticker.time) / 1000) : null;
@@ -60,7 +60,7 @@ export async function fetchCoinbase({ mapping, timeframe, limit = 300, from, to 
     bars: bars.slice(-limit),
     quote,
     delay: { status: 'realtime', seconds: 0, label: 'Coinbase Exchange 官方公开现货 · 实时' },
-    limits: { maxBars: 300, history: '单次最多返回 300 根基础粒度 K 线；无需密钥且美国 IP 原生可达', refreshSeconds: 5 },
+    limits: { maxBars: 300, history: '单次最多返回 300 根基础粒度 K 线；无需密钥；可达性依网络而定', refreshSeconds: 5 },
     warnings,
     url: `https://www.coinbase.com/advanced-trade/spot/${encodeURIComponent(mapping.symbol)}`,
     instrument: `${mapping.symbol} 现货`,

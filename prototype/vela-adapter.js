@@ -151,7 +151,7 @@ export class ChartSurface {
       getBars: async (ticker, timeframe, range = {}) => {
         const item=sourceFor(ticker);
         let data=item?.bars||[];
-        if(item&&this.options.loadBars){const response=await this.options.loadBars(item.asset.id,timeframe,range);data=velaBars(response.bars);}
+        if(item&&this.options.loadBars&&!this.replayMode){const response=await this.options.loadBars(item.asset.id,timeframe,range);data=velaBars(response.bars);}
 
         if (Number.isFinite(range.from)) data = data.filter((bar) => bar.time >= range.from);
         if (Number.isFinite(range.to)) data = data.filter((bar) => bar.time < range.to);
@@ -283,10 +283,10 @@ export class ChartSurface {
   get chart() { return this.workspace.chart; }
   symbol(asset = this.options.asset) { return `live:${asset?.id || asset?.symbol || 'ASSET'}`; }
   refreshSources() {
-    this.bars = velaBars(projectDisplayBars(this.options.bars, this.options.sourceData, this.options.timeframe));
+    this.bars = velaBars(this.replayMode?this.options.bars:projectDisplayBars(this.options.bars, this.options.sourceData, this.options.timeframe));
     this.sources.clear();
     this.sources.set(this.symbol().slice(5).toLowerCase(), { asset: this.options.asset, bars: this.bars, sourceData:this.options.sourceData });
-    for (const item of this.options.comparisons || []) this.sources.set(this.symbol(item.asset).slice(5).toLowerCase(), { asset: item.asset, bars: velaBars(projectDisplayBars(item.bars, item.sourceData, this.options.timeframe)), sourceData:item.sourceData });
+    for (const item of this.options.comparisons || []) this.sources.set(this.symbol(item.asset).slice(5).toLowerCase(), { asset: item.asset, bars: velaBars(this.replayMode?item.bars:projectDisplayBars(item.bars, item.sourceData, this.options.timeframe)), sourceData:item.sourceData });
   }
 
   getComparisonStatus() {
@@ -316,6 +316,7 @@ export class ChartSurface {
 
   update(options = {}) {
     if (this.destroyed) return;
+    if(this.replayMode){options={...options};for(const key of ['bars','sourceData','comparisons'])delete options[key];}
     const previous = this.options;
     const composition=values=>JSON.stringify((values||[]).map(item=>[this.symbol(item.asset),item.sourceData?.source?.id,item.sourceData?.source?.symbol]).sort());
     const comparisonsChanged=options.comparisons!==undefined&&composition(options.comparisons)!==composition(previous.comparisons);
@@ -362,9 +363,15 @@ export class ChartSurface {
     else if (typeof this.chart.applyBar === 'function') this.chart.applyBar(vBar);
     else this.chart.orchestrator?.renderer?.updateBar?.(vBar);
   }
-  applyLiveBar(bar) {
+  applyLiveBar(bar, {replay=false}={}) {
+    if(this.replayMode&&!replay)return;
     if (this.destroyed || !this.initialReady || !bar || !this.bars.length) return;
     if (!['time', 'open', 'high', 'low', 'close'].every(k => velaFinite(bar[k]))) return;
+    if(replay){
+      this.options.bars=[...(this.options.bars||[]).filter(b=>b.time<bar.time),bar];
+      const cutoff=bar.time;this.options.comparisons=(this.replayOriginal?.comparisons||[]).map(item=>({...item,bars:item.bars.filter(b=>b.time<=cutoff),sourceData:{...item.sourceData,quote:null,asOf:cutoff}}));
+      this.options.sourceData={...this.options.sourceData,quote:null,asOf:cutoff};this.refreshSources();
+    }
     const vBar = { ...bar, time: Number(bar.time) * 1000 };
     const last = this.bars.at(-1);
     if (last && vBar.time === last.time) this.bars[this.bars.length - 1] = vBar;
@@ -392,11 +399,17 @@ export class ChartSurface {
       renderer.applyViewport({ barSpacing: vp.barSpacing, rightOffset: 8 });
     }
   }
-  async setReplayBars(bars, { rightOffset } = {}) {
+  async setReplayBars(bars, { rightOffset, replay=true, sourceData } = {}) {
     if (this.destroyed || !Array.isArray(bars) || !bars.length) return false;
     const vp = this.captureViewport();
     const ledger = this.getNativeState().workspace?.charts?.[0]?.indicators;
-    this.options = { ...this.options, bars };
+    if(replay&&!this.replayMode)this.replayOriginal={sourceData:this.options.sourceData,comparisons:this.options.comparisons};
+    this.replayMode=replay;
+    if(replay){
+      const cutoff=bars.at(-1).time,original=this.replayOriginal||this.options;
+      const trim=item=>({...item,bars:(item.bars||[]).filter(b=>b.time<=cutoff),sourceData:{...item.sourceData,quote:null,asOf:cutoff}});
+      this.options={...this.options,bars,sourceData:{...original.sourceData,quote:null,asOf:cutoff},comparisons:(original.comparisons||[]).map(trim)};
+    }else{this.options={...this.options,...this.replayOriginal,bars,...(sourceData?{sourceData}:{})};this.replayOriginal=null;}
     this.refreshSources();
     const token = ++this.loadToken;
     const pending = this.readyPromise;

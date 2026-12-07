@@ -26,28 +26,18 @@ export function tradingViewFailure(message) {
   if(/unsupported resolution|invalid resolution|custom_resolution|unsupported_resolution|invalid_resolution/.test(detail))return new MarketError('TV_UNSUPPORTED_TIMEFRAME','TradingView：没有对应划分的数据',400);
   return new MarketError('TV_UNAVAILABLE','TradingView 未提供此标的或周期的数据；未自动改用匿名会话');
 }
-export function parseTVExtended(v, lpTime) {
-  const sess = typeof v?.current_session === 'string' ? v.current_session : '';
-  if (sess === 'market') return null;
-  const ntc = finite(v?.ntc), ntcT = finite(v?.ntc_time);
-  const rtc = finite(v?.rtc), rtcT = finite(v?.rtc_time);
-  const venue = typeof v?.exchange_traded_night_name === 'string' ? v.exchange_traded_night_name.trim() : '';
-  if (sess === 'night' && ntc !== null) {
-    return { session: 'night', price: ntc, change: finite(v?.nch), changePercent: finite(v?.nchp), time: ntcT, venue: venue || 'BOATS' };
-  }
-  if ((sess === 'pre_market' || sess === 'post_market') && rtc !== null) {
-    return { session: sess, price: rtc, change: finite(v?.rch), changePercent: finite(v?.rchp), time: rtcT, venue: '' };
-  }
-  if (sess === 'out_of_session' || !sess) {
-    if (ntc !== null && (rtc === null || (ntcT !== null && (rtcT === null || ntcT >= rtcT)))) {
-      if (sess === 'out_of_session' || (ntcT !== null && lpTime !== null && ntcT > lpTime)) {
-        return { session: 'night', price: ntc, change: finite(v?.nch), changePercent: finite(v?.nchp), time: ntcT, venue: venue || 'BOATS' };
-      }
-    }
-    if (rtc !== null && (sess === 'out_of_session' || (rtcT !== null && lpTime !== null && rtcT > lpTime))) {
-      return { session: 'post_market', price: rtc, change: finite(v?.rch), changePercent: finite(v?.rchp), time: rtcT, venue: '' };
-    }
-  }
+export function parseTVExtended(v,lpTime){
+  const sess=typeof v?.current_session==='string'?v.current_session:'';
+  if(sess==='market')return null;
+  const candidate=(price,time,change,changePercent,session,venue='')=>{
+    const p=finite(price),t=finite(time);
+    return p!==null&&t!==null&&t>0&&(!Number.isFinite(lpTime)||t>=lpTime)?{price:p,time:t,change:finite(change),changePercent:finite(changePercent),session,venue}:null;
+  };
+  const night=candidate(v?.ntc,v?.ntc_time,v?.nch,v?.nchp,'night',typeof v?.exchange_traded_night_name==='string'?v.exchange_traded_night_name.trim():'');
+  const extended=candidate(v?.rtc,v?.rtc_time,v?.rch,v?.rchp,['pre_market','post_market'].includes(sess)?sess:'extended');
+  if(sess==='night')return night;
+  if(['pre_market','post_market'].includes(sess))return extended;
+  if(sess==='out_of_session'||!sess)return [night,extended].filter(Boolean).sort((a,b)=>b.time-a.time)[0]||null;
   return null;
 }
 /** A successful account result means a validated profile token was sent and this
@@ -77,8 +67,8 @@ export async function fetchTradingView({ mapping, timeframe, limit, from, to, se
       const bars=validateBars([...collected.values()]).bars.filter(b=>(from===undefined||b.time>=from)&&(to===undefined||b.time<to)).slice(-limit);
       if(!bars.length){fail(new MarketError('TV_NO_DATA','TradingView 没有提供该标的或周期数据，可能需要交易所订阅'));return;}
       finished=true;clean();
-      const price=finite(quoteValues.lp), time=finite(quoteValues.lp_time), ext=parseTVExtended(quoteValues, time), qTime=time??ext?.time??null;
-      const q=price!==null&&qTime!==null?{price,change:finite(quoteValues.ch),changePercent:finite(quoteValues.chp),time:qTime,timeMeaning:'quote',basis:'TradingView 源提供的最新报价及涨跌',extended:ext}:quoteFromBars(bars);
+      const price=finite(quoteValues.lp), time=finite(quoteValues.lp_time), ext=parseTVExtended(quoteValues, time), qTime=time;
+      const q=price!==null&&qTime!==null?{price,change:finite(quoteValues.ch),changePercent:finite(quoteValues.chp),time:qTime,timeMeaning:'quote',basis:'TradingView 源提供的最新报价及涨跌',extended:ext}:{...quoteFromBars(bars),extended:ext};
       const warnings=['TradingView 公开图表协议不是官方稳定行情 API，接口和访问权限可能变化。'];
       if(!authenticated)warnings.push('当前使用公开匿名数据；未读取原 OpenChart 账户或凭据。');
       else warnings.push('此返回只证明本次标的/周期通过账户通道取得数据；TradingView 方案不等于每个交易所的实时行情订阅。');

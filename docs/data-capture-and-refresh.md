@@ -37,7 +37,7 @@ node server.mjs
 
 - 打开页面时附加 `?refresh=3`（如 `http://127.0.0.1:4173/?refresh=3`），前端会在初始化时同步更新服务端刷新配置。
 - 在页面右上角「刷新行情」按钮左侧的下拉框中，可随时在 `刷新 30s`、`刷新 1s`、`刷新 3s`、`刷新 5s`、`刷新 10s`、`刷新 60s` 与 `暂停 0s` 之间实时切换，无需重启服务。
-- 为保护上游公共接口可用性，当全局间隔小于 15 秒时，东方财富（Eastmoney）自动轮询仍保留 15 秒最小安全间隔；点击「刷新行情」手动刷新（`force=1`）则会立即穿透服务端缓存拉取最新数据。
+- 全局间隔不会突破来源下限：东方财富至少 30 秒、Yahoo 至少 60 秒，其余内置源至少 5 秒，第三方源至少为其声明间隔与 5 秒中的较大值。点击「刷新行情」手动刷新（`force=1`）则会立即穿透服务端缓存拉取最新数据。
 
 ### 1.4 运行时 HTTP 接口
 
@@ -58,7 +58,7 @@ curl -X POST http://127.0.0.1:4173/api/settings/refresh \
 - **SQLite 数据库（WAL 并发读写模式）**：`data/captured/captured_market.sqlite`
   - `captured_bars` 表：按 `(provider, symbol, timeframe, bar_time)` 主键幂等去重更新，保留完整历史与最新一根柱。
   - `captured_ticks` 表：按自增序号追加每次收到的报价变动记录。
-- **原子导出的标准 CSV 文件**：`data/captured/exports/bars/<PROVIDER>__<SYMBOL>__<TIMEFRAME>.csv`（每次 K 线更新自动原子刷新，含 Unix 秒与 ISO-8601 UTC 时间列）。
+- **原子导出的标准 CSV 文件**：`data/captured/exports/bars/<PROVIDER>__<SYMBOL>__<TIMEFRAME>__<HASH>.csv`（每次 K 线更新自动原子刷新，含 Unix 秒与 ISO-8601 UTC 时间列）。哈希用于区分包含特殊字符的品种。
 
 ### 2.1 在 Python / DuckDB / Pandas 中直接读取
 
@@ -71,7 +71,7 @@ import sqlite3
 con = duckdb.connect()
 df_btc = con.execute("""
     SELECT iso_utc, open, high, low, close, volume
-    FROM read_csv_auto('data/captured/exports/bars/BINANCE__BTCUSDT__1H.csv')
+    FROM read_csv_auto('data/captured/exports/bars/BINANCE__BTCUSDT__1H__*.csv')
     ORDER BY time ASC
 """).df()
 
@@ -89,3 +89,9 @@ with sqlite3.connect("file:data/captured/captured_market.sqlite?mode=ro", uri=Tr
 - 查询已落盘 K 线：`GET http://127.0.0.1:4173/api/market/captured/bars?symbol=BTCUSDT&timeframe=1h&limit=500`
 - 查询最近报价记录：`GET http://127.0.0.1:4173/api/market/captured/ticks?symbol=BTCUSDT&limit=200`
 - 将报价记录导出为 CSV：`POST http://127.0.0.1:4173/api/market/captured/export-ticks?symbol=BTCUSDT`（请求头带 `Content-Type: application/json`，请求体 `{}`）
+
+## 3. 显示与覆盖范围
+
+报价仅更新同来源、同周期内最后一根蜡烛的显示值，不修改原始历史快照。跨入新周期时请求来源的真实 K 线，不用单条报价补造 OHLCV。Alpaca 与 Finnhub 的报价来源分别标注，不互相写入蜡烛。回放期间暂停当前图的实时更新和历史补载。
+
+SQLite 与导出文件保存在运行后端的电脑／服务器上，当前没有自动清理策略，长期运行需自行管理占用。仅保存实际获取的数据，并非交易所全量历史或逐笔成交库。Alpaca/Finnhub 需自己的凭据，本次未进行带密钥实测。

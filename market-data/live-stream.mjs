@@ -109,7 +109,7 @@ export function createLiveQuoteHub() {
                   low: finite(merged.low_price),
                   prevClose: finite(merged.prev_close_price),
                   volume: finite(merged.volume),
-                  time: lpTime ?? ext?.time ?? null,
+                  time: lpTime,
                   extended: ext,
                   receivedAt:nowSeconds(),delay:tvDelay(merged.update_mode),access:validAuth?"account":"public"
                 };

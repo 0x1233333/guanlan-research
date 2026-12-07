@@ -12,7 +12,7 @@ import {rangeResearchContext} from './range-research.js';
 import { ASSETS, restoreMarketCache, MARKET_SOURCES, refreshMarketCatalog, applyMarketCatalog, invalidateMarketData, getBars, getSnapshot, fetchBars, removeSavedAsset, getSavedAssets, applySyncedSavedAssets, applyLiveQuote, formatPrice, formatTime } from './data.js';
 import { ChartSurface } from './vela-adapter.js';
 import { deriveLiveCandleFromQuote, projectDisplayBars } from './live-candle.js';
-import { setGlobalRefreshSeconds, getGlobalRefreshSeconds } from './refresh-policy.js';
+import { setGlobalRefreshSeconds, getGlobalRefreshSeconds, effectiveRefreshSeconds } from './refresh-policy.js';
 import { TOOL_CATALOG as CORE_CATALOG } from './tool-catalog.js';
 import { WorkspaceLayout } from './layout.js';
 import { generateResearch } from './research.js';
@@ -632,7 +632,7 @@ function renderWatchDetail(){
   const openStr=lastBar&&Number.isFinite(lastBar.open)?formatPrice(a,lastBar.open):'—';
   const prevCloseStr=prevBar&&Number.isFinite(prevBar.close)?formatPrice(a,prevBar.close):'—';
   const codeShort=shortSymbol(a.symbol),exText=a.exchange||a.market||'';
-  const ext=snap?.quote?.extended??daySnap?.quote?.extended??a.extendedQuote??null,extMeta=extSessionMeta(ext);
+  const ext=(snap?.source?.id==='tradingview'?snap.quote?.extended:null)??null,extMeta=extSessionMeta(ext);
   const extView=extMeta?{kind:extMeta.kind,label:extMeta.fullLabel,price:formatPrice(a,ext.price),currency,delta:formatSignedDelta(a,ext.change),percent:sign(ext.changePercent),tone:tone(ext.changePercent),timeText:ext.time?`最后更新于 ${formatTime(ext.time)}`:'',title:`${extMeta.fullLabel}${ext.time?` · ${formatTime(ext.time)}`:''}`}:null;
   updateWatchDetailCard(host,{
     assetId:a.id,iconKey:JSON.stringify([a.id,logoQueryFor(a),a.color,assetMark(a)]),chartIndex:state.active,
@@ -683,7 +683,6 @@ const timeframePicker=mountTimeframePicker($('#timeframe-button'),{onSelect:asyn
   $('#timeframe-button').removeAttribute('aria-busy');
   const sequence=++timeframeSelection,c=activeConfig(),asset=c.assetId,source=c.source||'auto',previous=c.timeframe;
   if(timeframe===previous)return;
-  barReplay?.exit({silent:true,skipRestore:true});
   const sourceName=MARKET_SOURCES.find(s=>s.id===source)?.name||source;
   if(!supportedTimeframes(c).includes(timeframe)){toast(unsupportedTimeframeMessage(sourceName,timeframe));return;}
   const trigger=$('#timeframe-button');trigger.setAttribute('aria-busy','true');
@@ -745,7 +744,8 @@ function extSessionMeta(ext){
   if(!ext||!Number.isFinite(ext.price))return null;
   if(ext.session==='night')return {kind:'night',shortLabel:'隔夜',fullLabel:ext.venue?`☾ 来自${ext.venue}的隔夜数据`:'☾ 隔夜数据'};
   if(ext.session==='pre_market')return {kind:'pre',shortLabel:'盘前',fullLabel:'☀ 盘前交易'};
-  return {kind:'post',shortLabel:'盘后',fullLabel:'☾ 盘后交易'};
+  if(ext.session==='post_market')return {kind:'post',shortLabel:'盘后',fullLabel:'☾ 盘后交易'};
+  return {kind:'post',shortLabel:'延长时段',fullLabel:'延长交易时段（来源未区分盘前或盘后）'};
 }
 function watchDotInfo(a){
   const m=extSessionMeta(a?.extendedQuote);
@@ -770,9 +770,11 @@ barReplay=createBarReplayController({
   getHoverTime:index=>chartHoverTime.get(index)??null,
   formatTime,
   toast,
+  onExit:index=>{const c=configs()[index];if(c&&chartInstances[index]&&!chartInstances[index].destroyed)updateCardFeed(index,c);},
   onStateChange:(active)=>{
     const btn=$('#replay-toggle');
     if(btn){btn.classList.toggle('active',active);btn.setAttribute('aria-pressed',String(active));}
+    for(const index of visibleIndices()){const replaying=barReplay?.isReplaying(index);const history=$(`[data-load-history="${index}"]`);if(history)history.disabled=!!replaying;const ext=$(`[data-chart-ext="${index}"]`);if(ext&&replaying)ext.hidden=true;}
   },
   onBarsChanged:(index,sliced)=>{
     const card=$(`[data-chart-index="${index}"]`),c=configs()[index];
@@ -809,7 +811,7 @@ async function refreshCapturedBadge(){
   try{const r=await fetch('/api/market/captured/summary');const s=await r.json();if(r.ok&&s.ok){el.textContent=`落盘 ${s.barSeriesCount}组/${s.totalTicks}Tick`;el.title=`已保存 ${s.totalBars} 根 K 线至 ${s.exportsDir}`;}}catch{}
 }
 async function loadChartData(index,instance,c,force=false){
-  if(!instance||instance.loadingData)return;instance.loadingData=true;chartBusyCount++;
+  if(!instance||instance.loadingData||barReplay?.isReplaying?.(index))return;instance.loadingData=true;chartBusyCount++;
   try{
     const results=await Promise.allSettled([fetchBars(c.assetId,c.timeframe,{source:c.source||'auto',force}),...c.comparisons.map(id=>fetchBars(id,c.timeframe,{source:comparisonSource(id),force}))]);
     if(instance.destroyed||chartInstances[index]!==instance)return;
@@ -869,7 +871,7 @@ function updateWatchlistQuotesInPlace(dirs){
     if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);
     const snap=getSnapshot(c.assetId,c.timeframe,c.source||'auto');
     if(snap?.source){const detail=$('.card-data-detail',card);if(detail)detail.textContent=`${snap.source.symbol} · ${snap.error?'刷新失败 · 历史缓存':snap.delay?.label||'延迟未知'} · ${formatTime(snap.asOf)}`;}
-    renderChartExtBadge(card,index,a,snap?.quote?.extended??a?.extendedQuote??null);
+    renderChartExtBadge(card,index,a,(snap?.source?.id==='tradingview'?snap.quote?.extended:null)??null);
   }
   renderRibbon();
   if(typeof renderWatchDetail==='function')renderWatchDetail();
@@ -889,12 +891,15 @@ function tvStreamSymbol(a){
 function closeLiveStream(){liveStreamConnected=false;liveStreamKey='';if(liveStream){try{liveStream.close();}catch{}liveStream=null;}}
 const rolloverTimers=new Map();
 function syncPaneLiveCandle(index,inst,c,snap){
-  const live=deriveLiveCandleFromQuote(snap.bars.at(-1),snap.quote,c.timeframe,snap.source?.timezone);
+  if(barReplay?.isReplaying?.(index))return;
+  const live=deriveLiveCandleFromQuote(snap.bars.at(-1),snap.quote?.provider&&snap.quote.provider!==snap.source?.id?null:snap.quote,c.timeframe,snap.source?.timezone);
   updateCardFeed(index,c);
   inst.applyLiveBar?.(live.bar||snap.bars.at(-1));
   if(typeof updateChartOHLCV==='function'&&(typeof chartHoverTime==='undefined'||!chartHoverTime.has(index)))updateChartOHLCV(index,null);
-  if(live.isNewBucket&&!rolloverTimers.has(index)){
-    rolloverTimers.set(index,setTimeout(()=>{rolloverTimers.delete(index);if(!inst.destroyed&&chartInstances[index]===inst)void loadChartData(index,inst,{...c,comparisons:[...(c.comparisons||[])]},true);},1200));
+  const rolloverWait=effectiveRefreshSeconds(snap.source?.id,snap.limits?.refreshSeconds)*1000;
+  if(live.isNewBucket&&!rolloverTimers.has(index)&&Date.now()-(inst.rolloverRequestedAt||0)>=rolloverWait){
+    inst.rolloverRequestedAt=Date.now();
+    rolloverTimers.set(index,setTimeout(()=>{rolloverTimers.delete(index);if(!inst.destroyed&&chartInstances[index]===inst)void loadChartData(index,inst,{...c,comparisons:[...(c.comparisons||[])]},false);},1200));
   }
 }
 function flushLiveTicks(){
@@ -1374,6 +1379,15 @@ function showResearchTab(tab){
 }
 async function getAIContext({signal}={}){
   signal?.throwIfAborted();
+  if(barReplay?.isActive()){
+    const observations=visibleIndices().filter(i=>barReplay.isReplaying(i)).flatMap(i=>{
+      const inst=chartInstances[i],bars=barReplay.getBars(i);if(!bars?.length)return [];
+      const cutoff=bars.at(-1).time;
+      return [{asset:inst.options.asset,bars,sourceData:inst.options.sourceData},...(inst.options.comparisons||[])].map(item=>({asset:item.asset.name,symbol:item.asset.symbol,timeframe:configs()[i].timeframe,source:item.sourceData?.source,asOf:cutoff,quote:null,bars:item.bars.filter(b=>b.time<=cutoff).slice(-120),warnings:['回放数据，仅含当前回放位置及之前已加载的 K 线']}));
+    });
+    if(!observations.length)throw Error('请先选择回放起点');
+    return {capturedAt:new Date().toISOString(),observations,sources:observations.map(o=>({label:o.source?.name||o.asset,symbol:o.symbol,timeframe:o.timeframe,asOf:o.asOf})),rules:'当前为历史回放，仅分析列出的截至回放位置的数据，不使用此后的行情。'};
+  }
   const requests=visibleIndices().flatMap(index=>{const c=configs()[index];return [{asset:c.assetId,timeframe:c.timeframe,source:c.source||'auto'},...c.comparisons.map(asset=>({asset,timeframe:c.timeframe,source:comparisonSource(asset),comparison:true}))];});
   const distinct=[...new Map(requests.map(r=>[`${r.source}:${r.asset}:${r.timeframe}`,r])).values()];
   const pending=Promise.all(distinct.map(async r=>{
@@ -1601,11 +1615,12 @@ function mountSymbolEntry(container,comparison){
  };
 }
 function maybeLoadHistory(index,instance,c){
- if(!instance?.historyGesture||instance.historyBusy||instance.historyStopped)return;
+ if(barReplay?.isReplaying?.(index)||!instance?.historyGesture||instance.historyBusy||instance.historyStopped)return;
  const range=instance.chart.getVisibleRange(),bars=instance.bars;
  if(range&&bars?.length&&range.from<=bars[Math.min(30,bars.length-1)].time){instance.historyGesture=false;void loadChartHistory(index,instance,c);}
 }
 async function loadChartHistory(index,instance,c){
+ if(barReplay?.isReplaying?.(index)){toast('请退出回放后加载更早历史');return;}
  if(!instance||instance.destroyed||instance.historyBusy)return;instance.historyBusy=true;const button=$(`[data-load-history="${index}"]`);if(button){button.disabled=true;button.textContent='加载历史中…';}
  try{const data=await loadOlderBars(c.assetId,c.timeframe,{source:c.source||'auto'});if(instance.destroyed)return;
  const overlays=await Promise.all(c.comparisons.map(async id=>{
@@ -1616,8 +1631,8 @@ async function loadChartHistory(index,instance,c){
     return {...current,bars:snapshot.bars,sourceData:snapshot};
   }catch{return current;}
  }));
- if(instance.destroyed)return;instance.update({bars:data.bars,sourceData:data,comparisons:overlays});instance.historyStopped=false;if(button)button.textContent=`已补载 ${data.historyAdded} 根 · 继续加载`;
- }catch(e){instance.historyStopped=true;if(button){button.textContent='历史未补载 · 点击重试';button.title=e.message;}toast(e.message);}finally{instance.historyBusy=false;if(button)button.disabled=false;}
+ if(instance.destroyed||barReplay?.isReplaying?.(index))return;instance.update({bars:data.bars,sourceData:data,comparisons:overlays});instance.historyStopped=false;if(button)button.textContent=`已补载 ${data.historyAdded} 根 · 继续加载`;
+ }catch(e){instance.historyStopped=true;if(button){button.textContent='历史未补载 · 点击重试';button.title=e.message;}toast(e.message);}finally{instance.historyBusy=false;if(button)button.disabled=!!barReplay?.isReplaying?.(index);}
 }
 function installRangeAI(instance,c){
  let placed=false;const capture=()=>{placed=instance.chart.drawings.getTool?.()==='airange';};instance.container.addEventListener('pointerdown',capture,true);instance.unsubs.push(()=>instance.container.removeEventListener('pointerdown',capture,true));

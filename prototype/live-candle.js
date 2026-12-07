@@ -1,6 +1,6 @@
 import { normalizeTimeframe, TIMEFRAME_SECONDS } from './timeframes.js';
 
-const FIXED_BUCKET_TIMEFRAMES = new Set(['1m', '3m', '5m', '10m', '15m', '30m', '1h', '4h']);
+const FIXED_BUCKET_TIMEFRAMES = new Set(['1m', '3m', '5m', '10m', '15m', '30m', '1h', '4h', '3d']);
 
 function calendarPartsInZone(epochSec, timeZone) {
   const tz = timeZone || 'UTC';
@@ -58,36 +58,6 @@ function calendarBucketKey(epochSec, tf, timeZone) {
   return `${epochSec}`;
 }
 
-function nextBucketOpenEpoch(quoteSec, lastBarSec, tf, timeZone) {
-  if (FIXED_BUCKET_TIMEFRAMES.has(tf)) {
-    const step = TIMEFRAME_SECONDS[tf] || 60;
-    return lastBarSec + Math.floor((quoteSec - lastBarSec) / step) * step;
-  }
-  const { year, month, day } = calendarPartsInZone(quoteSec, timeZone);
-  // Preserve intraday session offset of lastBar when rolling calendar bars on exchanges like Shanghai (09:30+08).
-  const dayOffsetSec = ((lastBarSec % 86400) + 86400) % 86400;
-  let anchorUtcSec;
-  if (tf === '1d') {
-    anchorUtcSec = Math.floor(Date.UTC(year, month - 1, day) / 1000);
-  } else if (tf === '1w') {
-    const utcMidnight = Date.UTC(year, month - 1, day);
-    const dow = (new Date(utcMidnight).getUTCDay() + 6) % 7;
-    anchorUtcSec = Math.floor((utcMidnight - dow * 86400000) / 1000);
-  } else if (tf === '1mo') {
-    anchorUtcSec = Math.floor(Date.UTC(year, month - 1, 1) / 1000);
-  } else if (tf === '3mo') {
-    const qMonth = Math.floor((month - 1) / 3) * 3;
-    anchorUtcSec = Math.floor(Date.UTC(year, qMonth, 1) / 1000);
-  } else if (tf === '6mo') {
-    const hMonth = month <= 6 ? 0 : 6;
-    anchorUtcSec = Math.floor(Date.UTC(year, hMonth, 1) / 1000);
-  } else {
-    anchorUtcSec = Math.floor(Date.UTC(year, 0, 1) / 1000);
-  }
-  const candidate = dayOffsetSec === 0 ? anchorUtcSec : Math.min(quoteSec, anchorUtcSec + dayOffsetSec);
-  return Math.max(lastBarSec + 1, candidate <= quoteSec ? candidate : quoteSec);
-}
-
 /**
  * Derive the live display candle from the latest authoritative bar and a fresher live quote,
  * without mutating the underlying historical OHLCV snapshot array.
@@ -125,16 +95,9 @@ export function deriveLiveCandleFromQuote(lastBar, quote, timeframe = '1h', time
     };
   }
 
-  const bucketSec = nextBucketOpenEpoch(quoteTime, lastBar.time, tf, timeZone);
-  const nextBar = {
-    time: bucketSec,
-    open: price,
-    high: price,
-    low: price,
-    close: price,
-    ...(lastBar.volume === null ? { volume: null } : Number.isFinite(lastBar.volume) ? { volume: 0 } : {}),
-  };
-  return { bar: nextBar, changed: true, isNewBucket: true };
+  // A quote does not establish a new candle's open, extrema or volume.
+  // Ask for an authoritative bar instead of inventing a candle at a guessed boundary.
+  return { bar: lastBar, changed: false, isNewBucket: true };
 }
 
 /**
@@ -144,7 +107,7 @@ export function deriveLiveCandleFromQuote(lastBar, quote, timeframe = '1h', time
 export function projectDisplayBars(bars, sourceData, timeframe = '1h') {
   if (!Array.isArray(bars) || !bars.length) return [];
   const quote = sourceData?.quote;
-  if (!quote) return bars;
+  if (!quote||quote.provider&&sourceData?.source?.id&&quote.provider!==sourceData.source.id) return bars;
   const { bar, changed, isNewBucket } = deriveLiveCandleFromQuote(
     bars.at(-1),
     quote,
