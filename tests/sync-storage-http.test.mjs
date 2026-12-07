@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,stat} from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -136,4 +136,39 @@ test('WebDAV rejects URLs that could expose credentials over remote HTTP',()=>{
   for(const url of ['http://example.com/workspace.json','https://user:password@example.com/workspace.json','https://example.com/']){
     assert.throws(()=>webdavWorkspaceFromEnv({GUANLAN_SYNC_WEBDAV_URL:url}),/地址/);
   }
+});
+
+test('local storage settings test and switch without exposing saved credentials',async t=>{
+  const backingURL=await storageFixture(t);
+  const directory=await mkdtemp(path.join(os.tmpdir(),'guanlan-settings-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  let service=await createSyncService({directory,allowLocalPairing:true,enableStorageSettings:true});
+  t.after(()=>service.close());
+  const base=await listen(t,(req,res)=>void service.handle(req,res,new URL(req.url,'http://localhost')));
+  const config={kind:'webdav',url:`${backingURL}/dav/settings-workspace.json`,username:'test-user',password:'test-secret'};
+  function call(body,origin=base){
+    return fetch(`${base}/api/sync/storage-settings`,{
+      method:body?'POST':'GET',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:body?JSON.stringify(body):undefined
+    });
+  }
+  assert.equal((await call({action:'save',config},'https://unrelated.example')).status,403);
+  const initial=await (await call()).json();
+  assert.deepEqual(initial.config,{kind:'local'});
+  assert.equal(initial.editable,true);
+  const checked=await call({action:'test',config});
+  assert.equal(checked.status,200);
+  assert.equal((await fetch(config.url)).status,404);
+  const saved=await call({action:'save',config});
+  assert.equal(saved.status,200);
+  assert.equal((await fetch(config.url)).status,200);
+  const configPath=path.join(directory,'cloud-storage.json');
+  assert.equal((await stat(configPath)).mode&0o777,0o600);
+  service.close();
+  service=await createSyncService({directory,allowLocalPairing:true,enableStorageSettings:true});
+  const next=await (await call()).json();
+  assert.deepEqual(next.config,{kind:'webdav',url:config.url});
+  const switched=await call({action:'save',config:{kind:'local'}});
+  assert.equal(switched.status,200);
+  assert.deepEqual((await switched.json()).config,{kind:'local'});
 });

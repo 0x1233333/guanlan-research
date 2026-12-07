@@ -16,7 +16,11 @@ export function s3WorkspaceFromEnv(env = process.env) {
   const awsDomain = region.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
   const client = new S3Client({
     region, endpoint: endpoint || `https://s3.${region}.${awsDomain}`,
-    forcePathStyle:true, maxAttempts:2
+    forcePathStyle:true, maxAttempts:2,
+    ...(env!==process.env&&env.AWS_ACCESS_KEY_ID?{credentials:{
+      accessKeyId:env.AWS_ACCESS_KEY_ID,secretAccessKey:env.AWS_SECRET_ACCESS_KEY,
+      ...(env.AWS_SESSION_TOKEN?{sessionToken:env.AWS_SESSION_TOKEN}:{})
+    }}:{})
   });
   return createS3Workspace(client,{Bucket,Key});
 }

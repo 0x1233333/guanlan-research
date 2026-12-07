@@ -2,33 +2,55 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {randomBytes,randomUUID,timingSafeEqual,createHash} from 'node:crypto';
 import path from 'node:path';
+import {configuredStorage,createStorageSettings,publicStorageSettings,storageFromSettings,validateStorageSettings} from './sync-storage-settings.mjs';
 import {validEntity,SYNC_VERSION,stableJSON} from './prototype/sync-protocol.js';
 
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const exact=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 export async function createConfiguredSyncService(options){
-  const s3=process.env.GUANLAN_SYNC_S3_BUCKET;
-  const webdav=process.env.GUANLAN_SYNC_WEBDAV_URL;
-  if(s3&&webdav)throw Error('个人同步只能配置一个云端存储');
-  let cloudWorkspace=null;
-  if(s3)cloudWorkspace=(await import('./sync-s3.mjs')).s3WorkspaceFromEnv();
-  if(webdav)cloudWorkspace=(await import('./sync-webdav.mjs')).webdavWorkspaceFromEnv();
-  return createSyncService({...options,cloudWorkspace});
+  const {kind,store}=await configuredStorage();
+  return createSyncService({...options,cloudWorkspace:store,storageKind:kind,enableStorageSettings:kind==='local'&&options?.allowLocalPairing});
 }
-export async function createSyncService({directory=path.resolve('data/personal-sync'),allowLocalPairing=false,pairingFile=process.env.GUANLAN_PAIRING_FILE,authorizeSession=()=>false,cloudWorkspace=null}={}){
+export async function createSyncService({directory=path.resolve('data/personal-sync'),allowLocalPairing=false,pairingFile=process.env.GUANLAN_PAIRING_FILE,authorizeSession=()=>false,cloudWorkspace=null,storageKind='local',enableStorageSettings=false}={}){
   await mkdir(directory,{recursive:true,mode:0o700});await chmod(directory,0o700);
   const authPath=path.join(directory,'access.json');let auth;
   try{auth=JSON.parse(await readFile(authPath,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('同步服务配置无法读取');auth={serverId:randomUUID(),token:randomBytes(32).toString('base64url')};await writeFile(authPath,JSON.stringify(auth),{flag:'wx',mode:0o600});}
   if(!auth.serverId||!auth.token)throw Error('同步服务配置无效');await chmod(authPath,0o600);
+  const settings=enableStorageSettings&&!pairingFile?createStorageSettings(directory):null;
+  let storageConfig=settings?await settings.read():{kind:storageKind};
+  if(settings)cloudWorkspace=(await storageFromSettings(storageConfig)).store;
   const localDbPath=path.join(directory,'workspace.sqlite');
-  const localDb=cloudWorkspace?null:new DatabaseSync(localDbPath);
-  if(localDb)await chmod(localDbPath,0o600);
-  const local=localDb?openWorkspace(localDb,auth.serverId):null;
+  let localDb,local,changingStorage=false;
+  async function openLocal(){
+    if(local)return;
+    localDb=new DatabaseSync(localDbPath);
+    await chmod(localDbPath,0o600);
+    local=openWorkspace(localDb,auth.serverId);
+  }
+  if(!cloudWorkspace)await openLocal();
+  const readers=new Map();
+  function retire(store){
+    if(store&&!readers.has(store))store.close?.();
+  }
   async function run(method,input){
-    if(local)return local[method](input);
+    if(changingStorage)throw fail('正在切换存储，请稍后同步',503);
+    const store=cloudWorkspace;
+    if(!store)return local[method](input);
+    readers.set(store,(readers.get(store)||0)+1);
+    try{return await runCloud(store,method,input);}
+    finally{
+      const remaining=readers.get(store)-1;
+      if(remaining)readers.set(store,remaining);
+      else{
+        readers.delete(store);
+        if(store!==cloudWorkspace)retire(store);
+      }
+    }
+  }
+  async function runCloud(store,method,input){
     if(method!=='status'&&(!input||typeof input!=='object'))throw fail('同步请求格式无效');
     for(let attempt=0;attempt<5;attempt++){
-      const remote=await cloudWorkspace.read();
+      const remote=await store.read();
       const serverId=remote?remote.state.serverId:randomUUID();
       const db=new DatabaseSync(':memory:');
       try{
@@ -39,7 +61,7 @@ export async function createSyncService({directory=path.resolve('data/personal-s
         const result=workspace[method](input);
         const writes=method==='resolve'||method==='exchange'&&input.operations.length>0;
         if(remote&&!writes)return result;
-        if(await cloudWorkspace.commit(remote?.etag,saveWorkspace(db,serverId)))return result;
+        if(await store.commit(remote?.etag,saveWorkspace(db,serverId)))return result;
       }finally{db.close();}
     }
     throw fail('云端工作区正在被其他设备更新，请重新同步',503);
@@ -60,9 +82,43 @@ export async function createSyncService({directory=path.resolve('data/personal-s
     const send=(status,value)=>{res.writeHead(status,headers);res.end(JSON.stringify(value));};
     try{
       if(req.method==='OPTIONS'){send(204,{});return true;}
+      if(url.pathname==='/api/sync/storage-settings'){
+        if(req.method==='GET'){
+          if(!isLocalRequest(req,origin)&&!authorizeSession(req))throw fail('无法读取同步存储配置',403);
+          const config=settings&&isLocalRequest(req,origin)?publicStorageSettings(storageConfig):{kind:storageConfig.kind};
+          send(200,{ok:true,editable:Boolean(settings&&isLocalRequest(req,origin)),config});return true;
+        }
+        if(req.method!=='POST'||!settings||!isLocalRequest(req,origin))throw fail('仅本机工作台可以修改同步存储',403);
+        if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))throw fail('需要 JSON 请求',415);
+        if(changingStorage)throw fail('正在切换存储，请稍后重试',409);
+        let body='';
+        for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>32_768)throw fail('同步存储配置过大',413);}
+        const input=JSON.parse(body);
+        if(!['test','save'].includes(input.action))throw fail('未知的存储配置操作');
+        if(changingStorage)throw fail('正在切换存储，请稍后重试',409);
+        let candidate;
+        changingStorage=true;
+        try{
+          const next=validateStorageSettings(input.config,storageConfig);
+          candidate=(await storageFromSettings(next)).store;
+          if(candidate){
+            if(input.action==='save')await runCloud(candidate,'status');
+            else await candidate.read();
+          }
+          if(input.action==='save'){
+            if(!candidate)await openLocal();
+            await settings.write(next);
+            const previous=cloudWorkspace;
+            cloudWorkspace=candidate;candidate=null;storageConfig=next;
+            retire(previous);
+          }
+          send(200,{ok:true,config:publicStorageSettings(next)});
+        }catch(error){throw fail(error.status?error.message:'无法验证存储配置，请检查地址、凭据及写入权限',error.status||400);}
+        finally{changingStorage=false;retire(candidate);}
+        return true;
+      }
       if(url.pathname==='/api/sync/pairing'){
-        const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)&&/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host||'');
-        if(!allowLocalPairing||!local||req.method!=='POST'||req.headers['sec-fetch-site']==='cross-site'||origin&&origin!==`http://${req.headers.host}`)throw fail('配对信息只能在本机工作台读取',403);
+        if(!allowLocalPairing||!isLocalRequest(req,origin)||req.method!=='POST')throw fail('配对信息只能在本机工作台读取',403);
         if(!/^application\/json/.test(req.headers['content-type']||''))throw fail('需要 JSON 请求',415);
         if(pairingFile){
           let target;try{target=JSON.parse(await readFile(path.resolve(pairingFile),'utf8'));const u=new URL(target.url);if(u.username||u.password||u.search||u.hash||!['','/'].includes(u.pathname)||!(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))||typeof target.token!=='string'||target.token.length<20)throw Error();target.url=u.origin;}catch{throw fail('预配置的同步服务器配对文件无效',500);}
@@ -77,7 +133,13 @@ export async function createSyncService({directory=path.resolve('data/personal-s
       if(url.pathname==='/api/sync/exchange')send(200,await dispatch('exchange',input));else if(url.pathname==='/api/sync/resolve')send(200,await dispatch('resolve',input));else throw fail('同步接口不存在',404);
     }catch(e){send(e.status||400,{ok:false,error:{message:e.status?e.message:'同步请求或记录格式无效'}});}return true;
   }
-  return {handle,exchange:local?.exchange??(input=>dispatch('exchange',input)),resolve:local?.resolve??(input=>dispatch('resolve',input)),authorizeBearer:req=>exact(req.headers.authorization,`Bearer ${auth.token}`),info:()=>({serverId:auth.serverId}),close(){localDb?.close();cloudWorkspace?.close?.();}};
+  return {handle,exchange:!settings&&local?local.exchange:input=>dispatch('exchange',input),resolve:!settings&&local?local.resolve:input=>dispatch('resolve',input),authorizeBearer:req=>exact(req.headers.authorization,`Bearer ${auth.token}`),info:()=>({serverId:auth.serverId}),close(){localDb?.close();cloudWorkspace?.close?.();}};
+}
+
+function isLocalRequest(req,origin){
+  return ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)&&
+    /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host||'')&&
+    req.headers['sec-fetch-site']!=='cross-site'&&(!origin||origin===`http://${req.headers.host}`);
 }
 
 const tableColumns={
