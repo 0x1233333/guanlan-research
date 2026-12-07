@@ -428,6 +428,35 @@ body.tv-mobile dialog.modal{width:100vw!important;max-width:100vw!important;max-
 .timeframe-menu button.active small{color:inherit}
 .timeframe-menu button.unavailable>span{color:var(--muted)}
 @media(max-width:800px){.timeframe-menu button{min-height:40px}}
+.watch-asset strong:has(.watch-sym-text){display:inline-flex;align-items:center;gap:5px;max-width:100%}
+.watch-sym-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.watch-session-dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.watch-session-dot[hidden]{display:none}
+.watch-session-dot.pre{background:#f59e0b}
+.watch-session-dot.post{background:#2962ff}
+.watch-session-dot.night{background:#9c27b0}
+.chart-tv-meta-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%}
+.chart-ext-badge{pointer-events:auto;display:inline-flex;align-items:center;gap:5px;padding:1px 6px;border-radius:4px;font:500 11.5px/1.35 var(--mono);background:color-mix(in srgb,var(--bg) 78%,transparent);border:1px solid var(--line-soft);color:var(--text);white-space:nowrap}
+.chart-ext-badge[hidden],.watch-detail-ext[hidden]{display:none}
+.chart-ext-badge .ext-dot{font-style:normal;font-weight:600;font-size:11px}
+.chart-ext-badge .ext-dot.pre{color:#f59e0b}
+.chart-ext-badge .ext-dot.post{color:#2962ff}
+.chart-ext-badge .ext-dot.night{color:#9c27b0}
+.chart-ext-badge b{font-weight:600}
+.chart-ext-badge span.positive{color:var(--up)}
+.chart-ext-badge span.negative{color:var(--red)}
+.watch-detail-ext{display:flex;flex-direction:column;gap:3px;padding-top:6px;border-top:1px solid var(--line-soft)}
+.watch-detail-ext-price-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;font:600 13px/1.25 var(--mono)}
+.watch-detail-ext .ext-price{font:700 18px/1.15 var(--mono);color:var(--text)}
+.watch-detail-ext .ext-ccy{font:600 11px var(--mono);color:var(--muted);text-transform:uppercase}
+.watch-detail-ext .ext-delta.positive,.watch-detail-ext .ext-percent.positive{color:var(--up)}
+.watch-detail-ext .ext-delta.negative,.watch-detail-ext .ext-percent.negative{color:var(--red)}
+.watch-detail-ext-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11.5px}
+.ext-session-badge{display:inline-flex;align-items:center;gap:3px;font:500 11.5px/1.35 var(--font)}
+.ext-session-badge.pre{color:#f59e0b}
+.ext-session-badge.post{color:#2962ff}
+.ext-session-badge.night{color:#9c27b0}
+.watch-detail-ext .ext-time{color:var(--dim);font-size:11px}
 </style>
   <style>.wl-managed.app-shell{grid-template-columns:var(--wl-nav-width,174px) minmax(0,1fr);min-height:0}
 .wl-managed .terminal{grid-column:2;grid-row:1;min-height:0}
@@ -5688,7 +5717,7 @@ globalThis.Vela.registerLocale(zhHans);
   function updateWatchDetailCard(host, value, makeIcon) {
     let refs = mounted.get(host);
     if (!refs || !host.contains(refs.code)) {
-      host.innerHTML = `<div class="watch-detail-head"><div class="watch-detail-title"><span data-detail-icon></span><strong class="watch-detail-code"></strong><span class="watch-detail-mini-price"></span><span class="watch-detail-mini-chg"></span></div><div class="watch-detail-tools"><button type="button" class="watch-mini-btn" data-move-asset aria-label="\u79FB\u52A8\u5230\u5176\u4ED6\u5206\u7EC4"><svg viewBox="0 0 24 24"><path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></svg></button><button type="button" class="watch-mini-btn" data-card-compare title="\u53E0\u52A0\u6BD4\u8F83" aria-label="\u53E0\u52A0\u6BD4\u8F83"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" class="watch-mini-btn" data-toggle-detail="1"><svg viewBox="0 0 24 24"><path/></svg></button></div></div><div class="watch-detail-sub"><span class="watch-detail-name"></span><span class="watch-detail-ex"></span></div><div class="watch-detail-meta"></div><div class="watch-detail-price-row"><span class="watch-detail-price"></span><span class="watch-detail-ccy"></span></div><div class="watch-detail-change-row"><span data-detail-delta></span><span data-detail-percent></span></div><div class="watch-detail-status"><span class="status-dot"></span><span data-detail-status></span></div><div class="watch-detail-stats"><div><span>\u6210\u4EA4\u91CF</span><b data-detail-volume></b></div><div><span data-detail-range-label></span><b data-detail-range></b></div><div><span>\u5F00\u76D8</span><b data-detail-open></b></div><div><span>\u6628\u6536</span><b data-detail-previous></b></div></div>`;
+      host.innerHTML = `<div class="watch-detail-head"><div class="watch-detail-title"><span data-detail-icon></span><strong class="watch-detail-code"></strong><span class="watch-detail-mini-price"></span><span class="watch-detail-mini-chg"></span></div><div class="watch-detail-tools"><button type="button" class="watch-mini-btn" data-move-asset aria-label="\u79FB\u52A8\u5230\u5176\u4ED6\u5206\u7EC4"><svg viewBox="0 0 24 24"><path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></svg></button><button type="button" class="watch-mini-btn" data-card-compare title="\u53E0\u52A0\u6BD4\u8F83" aria-label="\u53E0\u52A0\u6BD4\u8F83"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" class="watch-mini-btn" data-toggle-detail="1"><svg viewBox="0 0 24 24"><path/></svg></button></div></div><div class="watch-detail-sub"><span class="watch-detail-name"></span><span class="watch-detail-ex"></span></div><div class="watch-detail-meta"></div><div class="watch-detail-price-row"><span class="watch-detail-price"></span><span class="watch-detail-ccy"></span></div><div class="watch-detail-change-row"><span data-detail-delta></span><span data-detail-percent></span></div><div class="watch-detail-ext" hidden><div class="watch-detail-ext-price-row"><span class="ext-price" data-detail-ext-price></span><span class="ext-ccy" data-detail-ext-ccy></span><span class="ext-delta" data-detail-ext-delta></span><span class="ext-percent" data-detail-ext-percent></span></div><div class="watch-detail-ext-meta"><span class="ext-session-badge" data-detail-ext-label></span><span class="ext-time" data-detail-ext-time></span></div></div><div class="watch-detail-status"><span class="status-dot"></span><span data-detail-status></span></div><div class="watch-detail-stats"><div><span>\u6210\u4EA4\u91CF</span><b data-detail-volume></b></div><div><span data-detail-range-label></span><b data-detail-range></b></div><div><span>\u5F00\u76D8</span><b data-detail-open></b></div><div><span>\u6628\u6536</span><b data-detail-previous></b></div></div>`;
       const find = (selector) => host.querySelector(selector);
       refs = {
         icon: find("[data-detail-icon]"),
@@ -5707,6 +5736,13 @@ globalThis.Vela.registerLocale(zhHans);
         change: find(".watch-detail-change-row"),
         delta: find("[data-detail-delta]"),
         percent: find("[data-detail-percent]"),
+        extRow: find(".watch-detail-ext"),
+        extPrice: find("[data-detail-ext-price]"),
+        extCcy: find("[data-detail-ext-ccy]"),
+        extDelta: find("[data-detail-ext-delta]"),
+        extPercent: find("[data-detail-ext-percent]"),
+        extLabel: find("[data-detail-ext-label]"),
+        extTime: find("[data-detail-ext-time]"),
         status: find("[data-detail-status]"),
         dot: find(".status-dot"),
         volume: find("[data-detail-volume]"),
@@ -5767,6 +5803,23 @@ globalThis.Vela.registerLocale(zhHans);
     text(refs.percent, value.percent);
     refs.dot.classList.toggle("stale", value.stale);
     text(refs.status, value.status);
+    if (!value.collapsed && value.ext) {
+      hide(refs.extRow, false);
+      attr(refs.extRow, "title", value.ext.title || "");
+      text(refs.extPrice, value.ext.price);
+      text(refs.extCcy, value.ext.currency || "");
+      hide(refs.extCcy, !value.ext.currency);
+      text(refs.extDelta, value.ext.delta);
+      attr(refs.extDelta, "class", `ext-delta ${value.ext.tone}`);
+      text(refs.extPercent, value.ext.percent);
+      attr(refs.extPercent, "class", `ext-percent ${value.ext.tone}`);
+      text(refs.extLabel, value.ext.label);
+      attr(refs.extLabel, "class", `ext-session-badge ${value.ext.kind}`);
+      text(refs.extTime, value.ext.timeText || "");
+      hide(refs.extTime, !value.ext.timeText);
+    } else {
+      hide(refs.extRow, true);
+    }
     text(refs.volume, value.volume);
     text(refs.rangeLabel, value.hasDay ? "\u65E5\u5185\u533A\u95F4" : "\u533A\u95F4");
     text(refs.range, value.range);
@@ -6091,6 +6144,7 @@ globalThis.Vela.registerLocale(zhHans);
       delete a.change;
       delete a.quoteChange;
       delete a.quoteTime;
+      delete a.extendedQuote;
     }
   }
   var marketKey = (asset, timeframe, source = preferredSource) => `${source}:${asset}:${timeframe}`;
@@ -6139,7 +6193,7 @@ globalThis.Vela.registerLocale(zhHans);
         const item = ASSETS.find((a) => a.id === asset), quote = result.quote;
         if (item && quote && Number.isFinite(quote.price) && Number.isFinite(quote.time) && quote.time > 0 && sequence >= (quoteRequests.get(asset) || 0) && (!Number.isFinite(item.quoteTime) || quote.time >= item.quoteTime)) {
           quoteRequests.set(asset, sequence);
-          Object.assign(item, { price: quote.price, change: quote.changePercent, quoteChange: quote.change, quoteTime: quote.time, quoteSource: result.source?.name, quoteDelay: result.delay?.label });
+          Object.assign(item, { price: quote.price, change: quote.changePercent, quoteChange: quote.change, quoteTime: quote.time, quoteSource: result.source?.name, quoteDelay: result.delay?.label, ...quote.extended !== void 0 ? { extendedQuote: quote.extended } : {} });
         }
         return snapshot;
       } catch (error) {
@@ -6221,7 +6275,7 @@ globalThis.Vela.registerLocale(zhHans);
     return true;
   }
   function getSavedAssets() {
-    return ASSETS.filter((a) => !BUILTIN_IDS.has(a.id) && !a.unavailable).map(({ price, change, quoteChange, quoteTime, quoteSource, quoteDelay, ...a }) => structuredClone(a));
+    return ASSETS.filter((a) => !BUILTIN_IDS.has(a.id) && !a.unavailable).map(({ price, change, quoteChange, quoteTime, quoteSource, quoteDelay, extendedQuote, ...a }) => structuredClone(a));
   }
   function applySyncedSavedAssets(list) {
     if (!Array.isArray(list)) return false;
@@ -6262,8 +6316,10 @@ globalThis.Vela.registerLocale(zhHans);
       if (quote.delay) snap.delay = quote.delay;
     }
     if (quote.time < (item.quoteTime || 0)) return unchanged;
-    Object.assign(item, { price: quote.price, change: quote.changePercent, quoteChange: quote.change, quoteTime: quote.time, quoteSource: sourceLabel, quoteDelay: quote.delay?.label || `${sourceLabel} \u62A5\u4EF7\u63A8\u9001 \xB7 \u5EF6\u8FDF\u672A\u786E\u8BA4` });
-    return { changed: prevPrice !== quote.price, barChanged: false, dir: Number.isFinite(prevPrice) ? Math.sign(quote.price - prevPrice) : 0 };
+    const prevExt = item.extendedQuote ?? null, nextExt = quote.extended === void 0 ? prevExt : quote.extended;
+    const extChanged = JSON.stringify(prevExt) !== JSON.stringify(nextExt);
+    Object.assign(item, { price: quote.price, change: quote.changePercent, quoteChange: quote.change, quoteTime: quote.time, quoteSource: sourceLabel, quoteDelay: quote.delay?.label || `${sourceLabel} \u62A5\u4EF7\u63A8\u9001 \xB7 \u5EF6\u8FDF\u672A\u786E\u8BA4`, extendedQuote: nextExt });
+    return { changed: prevPrice !== quote.price || extChanged, barChanged: false, dir: Number.isFinite(prevPrice) && prevPrice !== quote.price ? Math.sign(quote.price - prevPrice) : 0 };
   }
 
   // prototype/symbol-matching.js
@@ -11477,6 +11533,8 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     const openStr = lastBar && Number.isFinite(lastBar.open) ? formatPrice(a, lastBar.open) : "\u2014";
     const prevCloseStr = prevBar && Number.isFinite(prevBar.close) ? formatPrice(a, prevBar.close) : "\u2014";
     const codeShort = shortSymbol(a.symbol), exText = a.exchange || a.market || "";
+    const ext = snap?.quote?.extended ?? daySnap?.quote?.extended ?? a.extendedQuote ?? null, extMeta = extSessionMeta(ext);
+    const extView = extMeta ? { kind: extMeta.kind, label: extMeta.fullLabel, price: formatPrice(a, ext.price), currency, delta: formatSignedDelta(a, ext.change), percent: sign(ext.changePercent), tone: tone(ext.changePercent), timeText: ext.time ? `\u6700\u540E\u66F4\u65B0\u4E8E ${formatTime(ext.time)}` : "", title: `${extMeta.fullLabel}${ext.time ? ` \xB7 ${formatTime(ext.time)}` : ""}` } : null;
     updateWatchDetailCard(host, {
       assetId: a.id,
       iconKey: JSON.stringify([a.id, logoQueryFor(a), a.color, assetMark(a)]),
@@ -11492,6 +11550,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       percent: sign(changePct),
       delta: formatSignedDelta(a, absChange),
       tone: tone(changePct),
+      ext: extView,
       status: `${statusText}${quoteTime ? ` \xB7 \u66F4\u65B0\u4E8E ${formatTime(quoteTime)}` : ""}`,
       stale: Boolean(snap?.error),
       volume: volStr,
@@ -11576,7 +11635,10 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     }
     box.innerHTML = shown.map((a) => {
       const pTxt = Number.isFinite(a.price) ? formatPrice(a, a.price) : "";
-      return `<div class="watch-row ${a.id === activeConfig().assetId ? "active" : ""}" role="button" tabindex="0" data-watch-id="${escapeHTML(a.id)}" data-select-asset="${escapeHTML(a.id)}" title="\u957F\u6309\u62D6\u52A8\u6392\u5E8F\u6216\u62D6\u5230\u4E0A\u65B9\u5206\u7EC4\u6807\u7B7E \xB7 \u53F3\u952E\u6253\u5F00\u83DC\u5355 \xB7 \u70B9\u51FB\u67E5\u770B ${escapeHTML(a.name)}"><span class="watch-asset">${assetIcon(a)}<span><strong>${escapeHTML(shortSymbol(a.symbol))}</strong><small class="watch-sub-name">${escapeHTML(a.name)}</small></span></span><span class="watch-price" data-price-text="${escapeHTML(pTxt)}">${pTxt ? renderWatchPriceHTML(a) : ""}</span><span class="watch-change ${Number.isFinite(a.change) ? tone(a.change) : ""}">${tvWatchChange(a.change)}</span><button type="button" class="watch-del-btn" data-watch-del="${escapeHTML(a.id)}" title="\u4ECE\u81EA\u9009\u79FB\u9664 ${escapeHTML(shortSymbol(a.symbol))}" aria-label="\u79FB\u9664">${icon("trash")}</button></div>`;
+      return `<div class="watch-row ${a.id === activeConfig().assetId ? "active" : ""}" role="button" tabindex="0" data-watch-id="${escapeHTML(a.id)}" data-select-asset="${escapeHTML(a.id)}" title="\u957F\u6309\u62D6\u52A8\u6392\u5E8F\u6216\u62D6\u5230\u4E0A\u65B9\u5206\u7EC4\u6807\u7B7E \xB7 \u53F3\u952E\u6253\u5F00\u83DC\u5355 \xB7 \u70B9\u51FB\u67E5\u770B ${escapeHTML(a.name)}"><span class="watch-asset">${assetIcon(a)}<span><strong><span class="watch-sym-text">${escapeHTML(shortSymbol(a.symbol))}</span>${(() => {
+        const d = watchDotInfo(a);
+        return `<i class="${d.cls}"${d.hidden ? " hidden" : ""} title="${escapeHTML(d.title)}"></i>`;
+      })()}</strong><small class="watch-sub-name">${escapeHTML(a.name)}</small></span></span><span class="watch-price" data-price-text="${escapeHTML(pTxt)}">${pTxt ? renderWatchPriceHTML(a) : ""}</span><span class="watch-change ${Number.isFinite(a.change) ? tone(a.change) : ""}">${tvWatchChange(a.change)}</span><button type="button" class="watch-del-btn" data-watch-del="${escapeHTML(a.id)}" title="\u4ECE\u81EA\u9009\u79FB\u9664 ${escapeHTML(shortSymbol(a.symbol))}" aria-label="\u79FB\u9664">${icon("trash")}</button></div>`;
     }).join("");
     renderWatchDetail();
     scheduleSyncLiveStream();
@@ -11649,7 +11711,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
   function cardMarkup(c, index) {
     const a = assetById(c.assetId);
     const comparisons = c.comparisons.map(assetById);
-    return `<article class="chart-card ${index === state.active ? "selected" : ""}" data-chart-index="${index}" aria-label="${escapeHTML(a.name)}\u56FE\u8868${index === state.active ? "\uFF0C\u6D3B\u52A8\u56FE" : ""}"><div class="chart-surface" id="chart-surface-${index}"></div><div class="chart-tv-overlay"><div class="chart-tv-row1"><header class="chart-card-head">${assetIcon(a)}<button class="asset-title" data-card-symbol="${index}" title="\u66F4\u6362\u54C1\u79CD"><strong>${escapeHTML(a.name)}<span class="muted"> / ${escapeHTML(a.symbol)}</span></strong><small>${escapeHTML(a.market)} \xB7 ${escapeHTML(a.exchange)}</small></button><span class="chart-period">${timeframeLabel(c.timeframe)}</span><button type="button" class="chart-more-btn" data-chart-more="${index}" title="\u66F4\u591A\u64CD\u4F5C\uFF1A\u6DFB\u52A0\u8B66\u62A5 / \u6DFB\u52A0\u5230\u81EA\u9009\u8868 / \u7B14\u8BB0" aria-label="\u66F4\u591A\u64CD\u4F5C">\xB7\xB7\xB7</button><div class="chart-quote"><strong>${formatPrice(a, a.price)}</strong><span class="${tone(a.change)}">${sign(a.change)}</span><span class="source-label">\u7B49\u5F85\u884C\u60C5</span></div><div class="chart-ohlcv" data-chart-ohlcv="${index}"></div></header><div class="chart-head-right"><button class="icon-button" data-card-compare="${index}" aria-label="\u4E3A${escapeHTML(a.name)}\u6DFB\u52A0\u6BD4\u8F83" title="\u6DFB\u52A0\u6BD4\u8F83">${icon("pluscircle")}</button><button class="icon-button" data-focus-chart="${index}" aria-label="\u805A\u7126${escapeHTML(a.name)}\u56FE\u8868" title="\u805A\u7126\u56FE\u8868">${icon("expand")}</button></div></div><button class="card-data-detail" data-card-source="${index}">\u6B63\u5728\u8BF7\u6C42\u771F\u5B9E\u884C\u60C5</button>${comparisons.length || state.workspace === "compare" ? `<div class="comparison-legend"><span class="legend-chip" style="--legend-color:${a.color}"><i></i>${escapeHTML(a.symbol)}</span>${comparisons.map((x) => `<span class="legend-chip" style="--legend-color:${x.color}"><i></i>${escapeHTML(x.symbol)}<button data-remove-comparison="${x.id}" data-card="${index}" aria-label="\u79FB\u9664 ${escapeHTML(x.name)} \u6BD4\u8F83">\xD7</button></span>`).join("")}<span class="legend-note">\u53E0\u52A0\u7EBF\u6309\u53EF\u89C1\u9996\u70B9\u76F8\u5BF9\u53D8\u5316\u7F29\u653E</span></div>` : ""}</div><div class="chart-bottom-actions"><button class="history-load-button" data-load-history="${index}">\u52A0\u8F7D\u66F4\u65E9\u5386\u53F2</button><button class="range-ai-button" data-range-ai="${index}">AI \u533A\u95F4\u5206\u6790</button></div><div class="chart-feed-message" data-feed-index="${index}">\u52A0\u8F7D\u884C\u60C5\u2026</div></article>`;
+    return `<article class="chart-card ${index === state.active ? "selected" : ""}" data-chart-index="${index}" aria-label="${escapeHTML(a.name)}\u56FE\u8868${index === state.active ? "\uFF0C\u6D3B\u52A8\u56FE" : ""}"><div class="chart-surface" id="chart-surface-${index}"></div><div class="chart-tv-overlay"><div class="chart-tv-row1"><header class="chart-card-head">${assetIcon(a)}<button class="asset-title" data-card-symbol="${index}" title="\u66F4\u6362\u54C1\u79CD"><strong>${escapeHTML(a.name)}<span class="muted"> / ${escapeHTML(a.symbol)}</span></strong><small>${escapeHTML(a.market)} \xB7 ${escapeHTML(a.exchange)}</small></button><span class="chart-period">${timeframeLabel(c.timeframe)}</span><button type="button" class="chart-more-btn" data-chart-more="${index}" title="\u66F4\u591A\u64CD\u4F5C\uFF1A\u6DFB\u52A0\u8B66\u62A5 / \u6DFB\u52A0\u5230\u81EA\u9009\u8868 / \u7B14\u8BB0" aria-label="\u66F4\u591A\u64CD\u4F5C">\xB7\xB7\xB7</button><div class="chart-quote"><strong>${formatPrice(a, a.price)}</strong><span class="${tone(a.change)}">${sign(a.change)}</span><span class="source-label">\u7B49\u5F85\u884C\u60C5</span></div><div class="chart-ohlcv" data-chart-ohlcv="${index}"></div></header><div class="chart-head-right"><button class="icon-button" data-card-compare="${index}" aria-label="\u4E3A${escapeHTML(a.name)}\u6DFB\u52A0\u6BD4\u8F83" title="\u6DFB\u52A0\u6BD4\u8F83">${icon("pluscircle")}</button><button class="icon-button" data-focus-chart="${index}" aria-label="\u805A\u7126${escapeHTML(a.name)}\u56FE\u8868" title="\u805A\u7126\u56FE\u8868">${icon("expand")}</button></div></div><div class="chart-tv-meta-row"><button class="card-data-detail" data-card-source="${index}">\u6B63\u5728\u8BF7\u6C42\u771F\u5B9E\u884C\u60C5</button><span class="chart-ext-badge" data-chart-ext="${index}" hidden></span></div>${comparisons.length || state.workspace === "compare" ? `<div class="comparison-legend"><span class="legend-chip" style="--legend-color:${a.color}"><i></i>${escapeHTML(a.symbol)}</span>${comparisons.map((x) => `<span class="legend-chip" style="--legend-color:${x.color}"><i></i>${escapeHTML(x.symbol)}<button data-remove-comparison="${x.id}" data-card="${index}" aria-label="\u79FB\u9664 ${escapeHTML(x.name)} \u6BD4\u8F83">\xD7</button></span>`).join("")}<span class="legend-note">\u53E0\u52A0\u7EBF\u6309\u53EF\u89C1\u9996\u70B9\u76F8\u5BF9\u53D8\u5316\u7F29\u653E</span></div>` : ""}</div><div class="chart-bottom-actions"><button class="history-load-button" data-load-history="${index}">\u52A0\u8F7D\u66F4\u65E9\u5386\u53F2</button><button class="range-ai-button" data-range-ai="${index}">AI \u533A\u95F4\u5206\u6790</button></div><div class="chart-feed-message" data-feed-index="${index}">\u52A0\u8F7D\u884C\u60C5\u2026</div></article>`;
   }
   var intervalFromVela = timeframeFromVela;
   async function loadProviderBars(asset, tf, range = {}, source = "auto") {
@@ -11665,6 +11727,31 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     note.textContent = failures.length ? failures.map((x) => `${assetById(x.id).symbol} ${x.data?.bars?.length ? "\u7F13\u5B58\uFF0C\u5237\u65B0\u5931\u8D25" : "\u672A\u663E\u793A\uFF0C\u884C\u60C5\u672A\u53D6\u5F97"}`).join("\uFF1B") : comparison?.active && !comparison.comparable ? reason : "\u4E3B\u56FE\u4FDD\u7559\u4EF7\u683C\u4E0E\u8721\u70DB \xB7 \u53E0\u52A0\u7EBF\u6309\u57FA\u51C6\u7B49\u6BD4\u4F8B\u7F29\u653E";
     note.title = comparison?.bases?.length ? `${comparison.timeAxisNote || ""}\uFF1B` + comparison.bases.map((base) => `${base.symbol} \u57FA\u51C6 ${formatTime(base.time / 1e3)} \xB7 ${formatPrice(base.assetId, base.price)} \xB7 ${base.count} \u4E2A\u771F\u5B9E\u70B9`).join("\uFF1B") : "\u5404\u5E02\u573A\u5F00\u5E02\u65F6\u6BB5\u4E0D\u540C\u3002\u70B9\u51FB\u6765\u6E90\u53EF\u67E5\u770B\u6BCF\u4E2A\u54C1\u79CD\u7684\u5B9E\u9645\u5386\u53F2\u8303\u56F4\u548C\u66F4\u65B0\u65F6\u95F4\u3002";
   }
+  function extSessionMeta(ext) {
+    if (!ext || !Number.isFinite(ext.price)) return null;
+    if (ext.session === "night") return { kind: "night", shortLabel: "\u9694\u591C", fullLabel: ext.venue ? `\u263E \u6765\u81EA${ext.venue}\u7684\u9694\u591C\u6570\u636E` : "\u263E \u9694\u591C\u6570\u636E" };
+    if (ext.session === "pre_market") return { kind: "pre", shortLabel: "\u76D8\u524D", fullLabel: "\u2600 \u76D8\u524D\u4EA4\u6613" };
+    return { kind: "post", shortLabel: "\u76D8\u540E", fullLabel: "\u263E \u76D8\u540E\u4EA4\u6613" };
+  }
+  function watchDotInfo(a) {
+    const m = extSessionMeta(a?.extendedQuote);
+    if (!m) return { cls: "watch-session-dot", hidden: true, title: "" };
+    return { cls: `watch-session-dot ${m.kind}`, hidden: false, title: `${m.shortLabel} ${formatPrice(a, a.extendedQuote.price)} (${sign(a.extendedQuote.changePercent)})` };
+  }
+  function renderChartExtBadge(card, index, a, ext) {
+    const el = $(`[data-chart-ext="${index}"]`, card);
+    if (!el) return;
+    const m = extSessionMeta(ext);
+    if (m) {
+      el.hidden = false;
+      el.innerHTML = `<i class="ext-dot ${m.kind}">${m.shortLabel}</i><b>${escapeHTML(formatPrice(a, ext.price))}</b><span class="${tone(ext.changePercent)}">${escapeHTML(sign(ext.changePercent))}</span>`;
+      el.title = `${m.fullLabel}${ext.time ? ` \xB7 ${formatTime(ext.time)}` : ""}`;
+    } else {
+      el.hidden = true;
+      el.innerHTML = "";
+      el.title = "";
+    }
+  }
   function updateCardFeed(index, c) {
     const card = $(`[data-chart-index="${index}"]`);
     if (!card) return;
@@ -11677,6 +11764,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     const detail = $(".card-data-detail", card);
     detail.textContent = r?.source ? `${r.source.symbol} \xB7 ${r.error ? "\u5237\u65B0\u5931\u8D25 \xB7 \u5386\u53F2\u7F13\u5B58" : r.delay?.label || "\u5EF6\u8FDF\u672A\u77E5"} \xB7 ${formatTime(r.asOf)}` : r?.error || "\u6B63\u5728\u8BF7\u6C42\u771F\u5B9E\u884C\u60C5";
     detail.title = [r?.source?.name, ...r?.warnings || [], r?.error].filter(Boolean).join("\uFF1B");
+    renderChartExtBadge(card, index, a, quote?.extended ?? a?.extendedQuote ?? null);
     updateComparisonStatus(index, c);
     const msg = $(".chart-feed-message", card);
     msg.hidden = Boolean(r?.bars?.length);
@@ -11759,6 +11847,13 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
           cEl.textContent = typeof tvWatchChange === "function" ? tvWatchChange(a.change) : sign(a.change);
           cEl.className = `watch-change ${tone(a.change)}`;
         }
+        const dEl = $(".watch-session-dot", row);
+        if (dEl) {
+          const d = watchDotInfo(a);
+          if (dEl.className !== d.cls) dEl.className = d.cls;
+          if (dEl.hidden !== d.hidden) dEl.hidden = d.hidden;
+          if (dEl.title !== d.title) dEl.title = d.title;
+        }
       }
     }
     for (const index of visibleIndices()) {
@@ -11779,6 +11874,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
         const detail = $(".card-data-detail", card);
         if (detail) detail.textContent = `${snap.source.symbol} \xB7 ${snap.error ? "\u5237\u65B0\u5931\u8D25 \xB7 \u5386\u53F2\u7F13\u5B58" : snap.delay?.label || "\u5EF6\u8FDF\u672A\u77E5"} \xB7 ${formatTime(snap.asOf)}`;
       }
+      renderChartExtBadge(card, index, a, snap?.quote?.extended ?? a?.extendedQuote ?? null);
     }
     renderRibbon();
     if (typeof renderWatchDetail === "function") renderWatchDetail();

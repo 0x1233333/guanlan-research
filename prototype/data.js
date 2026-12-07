@@ -43,7 +43,7 @@ export async function restoreMarketCache(store){
   durableMarketStore=store;
   for(const entry of await store.all('market')){if(entry?.key&&entry.snapshot?.bars?.length)snapshots.set(entry.key,{...entry.snapshot,stale:true,error:'本机历史缓存，等待联网刷新'});}
 }
-export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteChange;delete a.quoteTime;}}
+export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteChange;delete a.quoteTime;delete a.extendedQuote;}}
 export const setPreferredSource=value=>{preferredSource=String(value||'auto');};
 export const marketKey=(asset,timeframe,source=preferredSource)=>`${source}:${asset}:${timeframe}`;
 export const getSnapshot=(asset,timeframe,source=preferredSource)=>snapshots.get(marketKey(asset,timeframe,source));
@@ -90,7 +90,7 @@ export async function fetchBars(asset,timeframe='1h',{source=preferredSource,lim
       const item=ASSETS.find(a=>a.id===asset),quote=result.quote;
       if(item&&quote&&Number.isFinite(quote.price)&&Number.isFinite(quote.time)&&quote.time>0&&sequence>=(quoteRequests.get(asset)||0)&&(!Number.isFinite(item.quoteTime)||quote.time>=item.quoteTime)){
         quoteRequests.set(asset,sequence);
-        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
+        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:result.source?.name,quoteDelay:result.delay?.label,...(quote.extended!==undefined?{extendedQuote:quote.extended}:{})});
       }
       return snapshot;
     }catch(error){
@@ -142,7 +142,7 @@ export function removeSavedAsset(id){
   return true;
 }
 export function getSavedAssets(){
-  return ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)&&!a.unavailable).map(({price,change,quoteChange,quoteTime,quoteSource,quoteDelay,...a})=>structuredClone(a));
+  return ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)&&!a.unavailable).map(({price,change,quoteChange,quoteTime,quoteSource,quoteDelay,extendedQuote,...a})=>structuredClone(a));
 }
 export function applySyncedSavedAssets(list){
   if(!Array.isArray(list))return false;
@@ -176,6 +176,8 @@ export function applyLiveQuote(assetId,quote,sourceLabel=''){
    snap.quote={...quote,timeMeaning:'quote'};snap.asOf=quote.time;if(quote.delay)snap.delay=quote.delay;
  }
  if(quote.time<(item.quoteTime||0))return unchanged;
- Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:sourceLabel,quoteDelay:quote.delay?.label||`${sourceLabel} 报价推送 · 延迟未确认`});
- return {changed:prevPrice!==quote.price,barChanged:false,dir:Number.isFinite(prevPrice)?Math.sign(quote.price-prevPrice):0};
+ const prevExt=item.extendedQuote??null,nextExt=quote.extended===undefined?prevExt:quote.extended;
+ const extChanged=JSON.stringify(prevExt)!==JSON.stringify(nextExt);
+ Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:sourceLabel,quoteDelay:quote.delay?.label||`${sourceLabel} 报价推送 · 延迟未确认`,extendedQuote:nextExt});
+ return {changed:prevPrice!==quote.price||extChanged,barChanged:false,dir:Number.isFinite(prevPrice)&&prevPrice!==quote.price?Math.sign(quote.price-prevPrice):0};
 }
