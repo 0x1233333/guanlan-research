@@ -52,7 +52,7 @@ test('encrypted local persistence reloads, secrets never return and target chang
   try{
     const input=config({auth:{type:'header',headerName:'X-API-Key',secret:'private-test-key'}}),saved=await service.save(input);assert.equal(saved.auth.hasSecret,true);assert.ok(!JSON.stringify(saved).includes('private-test-key'));assert.equal((await service.enabled()).length,0);
     const checked=await service.test(saved.id);assert.equal(checked.ok,true);assert.equal(received,'private-test-key');assert.equal((await service.enabled()).length,1);
-    assert.ok(!(await readFile(paths.storagePath,'utf8')).includes('private-test-key'));assert.equal((await stat(paths.storagePath)).mode&0o777,0o600);assert.equal((await stat(paths.keyPath)).mode&0o777,0o600);
+    assert.ok(!(await readFile(paths.storagePath,'utf8')).includes('private-test-key'));if(process.platform!=='win32'){assert.equal((await stat(paths.storagePath)).mode&0o777,0o600);assert.equal((await stat(paths.keyPath)).mode&0o777,0o600);}
     const reloaded=createCustomSourceService({...paths,fetcher});assert.equal((await reloaded.enabled())[0].id,saved.id);await reloaded.fetchBars(saved.id,{asset:'btc',timeframe:'1h',limit:2});assert.equal(received,'private-test-key');
     await assert.rejects(reloaded.save({...saved,baseURL:'https://another.example.com'},saved.id),e=>e.code==='CUSTOM_ORIGIN_CHANGED');
     await reloaded.remove(saved.id);assert.deepEqual(await reloaded.list(),[]);assert.ok(!(await readFile(paths.storagePath,'utf8')).includes('sealedSecret'));

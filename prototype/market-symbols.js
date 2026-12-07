@@ -2,7 +2,7 @@ import {SOURCE_TIMEFRAMES} from './timeframes.js';
 /** Portable identities: the code contains no credentials and can be restored on another device. */
 export function publicAsset(provider,symbol){
   symbol=String(symbol||'').trim().toUpperCase();
-  const patterns={eastmoney:/^[01]\.\d{6}$/,tradingview:/^[A-Z0-9_]{1,24}:[A-Z0-9_.!\/-]{1,40}$/,binance:/^[A-Z0-9]{4,30}$/,yahoo:/^[A-Z0-9^][A-Z0-9.^=\-]{0,39}$/};
+  const patterns={eastmoney:/^[01]\.\d{6}$/,tradingview:/^[A-Z0-9_]{1,24}:[A-Z0-9_.!\/-]{1,40}$/,binance:/^[A-Z0-9]{4,30}$/,coinbase:/^[A-Z0-9]{2,16}-[A-Z0-9]{2,10}$/,alpaca:/^[A-Z][A-Z0-9.]{0,11}$/,yahoo:/^[A-Z0-9^][A-Z0-9.^=\-]{0,39}$/};
   if(symbol.includes('://')||!patterns[provider]?.test(symbol)||symbol.length>48)throw Error('请输入有效行情代码：TradingView 如 NASDAQ:AAPL，Binance 如 SOLUSDT，Yahoo 如 MSFT 或 0700.HK');
   let hash=0;for(const c of symbol)hash=(hash*31+c.charCodeAt(0))>>>0;
   const id=`sym_${provider}_${[...symbol].map(c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('')}`;
@@ -19,5 +19,5 @@ export function customSearchAsset(provider,symbol){
 export function assetFromId(id){try{
   const custom=/^csym_([a-f0-9]{16})_([a-z2-7]{2,104})$/.exec(id);
   if(custom){const alphabet='abcdefghijklmnopqrstuvwxyz234567',out=[];let bits=0,buffer=0;for(const char of custom[2]){buffer=(buffer<<5)|alphabet.indexOf(char);bits+=5;if(bits>=8){bits-=8;out.push((buffer>>>bits)&255);}}const bytes=Uint8Array.from(out);const asset=customSearchAsset(`custom_${custom[1]}`,new TextDecoder('utf-8',{fatal:true}).decode(bytes));return asset.id===id?asset:null;}
-  const m=/^sym_(tradingview|binance|yahoo|eastmoney)_([a-f0-9]{2,96})$/.exec(id);if(!m||m[2].length%2)return null;const asset=publicAsset(m[1],m[2].match(/../g).map(x=>String.fromCharCode(parseInt(x,16))).join(''));return asset.id===id?asset:null;
+  const m=/^sym_(tradingview|binance|coinbase|alpaca|yahoo|eastmoney)_([a-f0-9]{2,96})$/.exec(id);if(!m||m[2].length%2)return null;const asset=publicAsset(m[1],m[2].match(/../g).map(x=>String.fromCharCode(parseInt(x,16))).join(''));return asset.id===id?asset:null;
 }catch{return null;}}

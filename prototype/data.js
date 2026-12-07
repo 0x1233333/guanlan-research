@@ -1,5 +1,5 @@
 import {TIMEFRAMES} from './timeframes.js';
-import {refreshSeconds,proxyAccepted} from './refresh-policy.js';
+import {effectiveRefreshSeconds,proxyAccepted} from './refresh-policy.js';
 import {assetFromId} from './market-symbols.js';
 /** Market identities only. Prices and candles are supplied by the local market gateway. */
 export const ASSETS = [
@@ -43,7 +43,7 @@ export async function restoreMarketCache(store){
   durableMarketStore=store;
   for(const entry of await store.all('market')){if(entry?.key&&entry.snapshot?.bars?.length)snapshots.set(entry.key,{...entry.snapshot,stale:true,error:'本机历史缓存，等待联网刷新'});}
 }
-export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteChange;delete a.quoteTime;}}
+export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteChange;delete a.quoteTime;delete a.quoteProvider;}}
 export const setPreferredSource=value=>{preferredSource=String(value||'auto');};
 export const marketKey=(asset,timeframe,source=preferredSource)=>`${source}:${asset}:${timeframe}`;
 export const getSnapshot=(asset,timeframe,source=preferredSource)=>snapshots.get(marketKey(asset,timeframe,source));
@@ -59,7 +59,7 @@ function sameSeries(first,second){
 export async function fetchBars(asset,timeframe='1h',{source=preferredSource,limit=1000,force=false,from,to}={}){
   const key=marketKey(asset,timeframe,source), previous=snapshots.get(key);
   const historical=from!=null||to!=null;
-  if(!force&&!historical&&previous&&!previous.error&&(previous.bars?.length>=Math.min(limit,previous.limits?.maxBars||limit)||previous.coverage?.requested>=limit)&&Date.now()-previous.receivedAt<refreshSeconds(previous.source?.id,previous.limits?.refreshSeconds)*1000)return previous;
+  if(!force&&!historical&&previous&&!previous.error&&(previous.bars?.length>=Math.min(limit,previous.limits?.maxBars||limit)||previous.coverage?.requested>=limit)&&Date.now()-previous.receivedAt<effectiveRefreshSeconds(previous.source?.id,previous.limits?.refreshSeconds)*1000)return previous;
   const requestKey=JSON.stringify([key,limit,from??null,to??null]);
   if(pending.has(requestKey))return pending.get(requestKey);
   const sequence=++requestSequence,generation=cacheGeneration;
@@ -90,7 +90,7 @@ export async function fetchBars(asset,timeframe='1h',{source=preferredSource,lim
       const item=ASSETS.find(a=>a.id===asset),quote=result.quote;
       if(item&&quote&&Number.isFinite(quote.price)&&Number.isFinite(quote.time)&&quote.time>0&&sequence>=(quoteRequests.get(asset)||0)&&(!Number.isFinite(item.quoteTime)||quote.time>=item.quoteTime)){
         quoteRequests.set(asset,sequence);
-        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
+        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteProvider:result.source?.id,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
       }
       return snapshot;
     }catch(error){
@@ -142,7 +142,7 @@ export function removeSavedAsset(id){
   return true;
 }
 export function getSavedAssets(){
-  return ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)&&!a.unavailable).map(({price,change,quoteChange,quoteTime,quoteSource,quoteDelay,...a})=>structuredClone(a));
+  return ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)&&!a.unavailable).map(({price,change,quoteChange,quoteTime,quoteProvider,quoteSource,quoteDelay,...a})=>structuredClone(a));
 }
 export function applySyncedSavedAssets(list){
   if(!Array.isArray(list))return false;
@@ -171,11 +171,16 @@ export function applyLiveQuote(assetId,quote,sourceLabel=''){
  const item=ASSETS.find(a=>a.id===assetId),mapping=item?.sources?.find(s=>s.id===provider&&!s.proxy);
  if(!mapping||quote.symbol&&quote.symbol!==mapping.symbol)return unchanged;
  const prevPrice=item.price;
- // Quote streams have no interval OHLC/volume. Never turn a ticker into a candle.
+ // Quote streams have no interval OHLC/volume. Never turn a ticker into a candle in stored bars,
+ // but signal barChanged when the display tail bar needs to advance to this quote.
+ let displayBarOutOfSync=false;
  for(const snap of snapshots.values())if(snap.assetId===assetId&&snap.source?.id===provider&&snap.source.symbol===mapping.symbol&&quote.time>=(snap.quote?.time||0)){
+   const prevQuotePrice=snap.quote?.price,prevQuoteTime=snap.quote?.time;
    snap.quote={...quote,timeMeaning:'quote'};snap.asOf=quote.time;if(quote.delay)snap.delay=quote.delay;
+   const tailClose=snap.bars?.at(-1)?.close;
+   if(prevQuotePrice!==quote.price||prevQuoteTime!==quote.time||(Number.isFinite(tailClose)&&tailClose!==quote.price))displayBarOutOfSync=true;
  }
- if(quote.time<(item.quoteTime||0))return unchanged;
- Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteSource:sourceLabel,quoteDelay:quote.delay?.label||`${sourceLabel} 报价推送 · 延迟未确认`});
- return {changed:prevPrice!==quote.price,barChanged:false,dir:Number.isFinite(prevPrice)?Math.sign(quote.price-prevPrice):0};
+ if(quote.time<(item.quoteTime||0)&&!displayBarOutOfSync)return unchanged;
+ Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteProvider:provider,quoteSource:sourceLabel,quoteDelay:quote.delay?.label||`${sourceLabel} 报价推送 · 延迟未确认`});
+ return {changed:prevPrice!==quote.price,barChanged:displayBarOutOfSync,dir:Number.isFinite(prevPrice)?Math.sign(quote.price-prevPrice):0};
 }
