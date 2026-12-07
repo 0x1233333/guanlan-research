@@ -534,3 +534,23 @@ body.tv-mobile .watchlist-tabs .watch-tab-circle.is-two{font-size:10px!important
 .ext-session-badge.post{color:#2962ff}
 .ext-session-badge.night{color:#9c27b0}
 .watch-detail-ext .ext-time{color:var(--dim);font-size:11px}
+.replay-pick-overlay{position:absolute;inset:0;z-index:11;pointer-events:none;overflow:hidden}
+.replay-mask-right{position:absolute;top:0;bottom:0;right:0;background:rgba(41,98,255,.11)}
+.replay-scissor-line{position:absolute;top:0;bottom:0;width:0;border-left:1.5px dashed #2962ff;transform:translateX(-0.5px)}
+.replay-pick-tip{position:absolute;top:10px;transform:translateX(-50%);padding:4px 9px;border-radius:6px;background:#2962ff;color:#fff;font:600 11.5px/1.25 var(--font);white-space:nowrap;box-shadow:0 4px 12px rgba(41,98,255,.35)}
+.chart-replay-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:4px;font:600 11px/1.35 var(--font);color:#2962ff;background:color-mix(in srgb,#2962ff 14%,transparent);border:1px solid color-mix(in srgb,#2962ff 35%,transparent);white-space:nowrap}
+.chart-replay-badge[hidden]{display:none}
+.replay-bar{position:fixed;left:50%;bottom:54px;transform:translateX(-50%);z-index:210;display:inline-flex;align-items:center;gap:4px;padding:5px 8px;border-radius:10px;background:var(--surface);color:var(--text);border:1px solid var(--line);box-shadow:0 8px 28px rgba(0,0,0,.38);max-width:calc(100vw - 20px);overflow-x:auto;scrollbar-width:none}
+.replay-bar::-webkit-scrollbar{display:none}
+:root[data-theme="light"] .replay-bar{background:#ffffff;border-color:#e0e3eb;box-shadow:0 6px 24px rgba(15,23,42,.18)}
+.replay-bar[hidden]{display:none}
+.replay-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 8px;border-radius:6px;border:0;background:transparent;color:var(--text);font:500 12.5px/1 var(--font);cursor:pointer;white-space:nowrap;flex:none}
+.replay-btn:hover:not(:disabled){background:var(--raised)}
+.replay-btn:disabled{opacity:.4;cursor:not-allowed}
+.replay-btn.primary{background:#2962ff;color:#fff;font-weight:600;min-width:64px}
+.replay-btn.primary:hover:not(:disabled){background:#1e53e5;color:#fff}
+.replay-btn svg{width:14px;height:14px;display:block}
+.replay-sep{width:1px;height:18px;background:var(--line-soft);margin:0 2px;flex:none}
+.replay-speed{height:28px;padding:0 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:500 12px var(--mono);flex:none}
+.replay-status{font:500 11.5px var(--mono);color:var(--muted);padding:0 6px;white-space:nowrap;flex:none}
+body.tv-mobile .replay-bar{bottom:calc(98px + env(safe-area-inset-bottom))}
