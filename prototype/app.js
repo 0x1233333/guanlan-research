@@ -793,6 +793,10 @@ function renderCharts(){
       onReady:()=>{instance.syncDocument=instance.getDrawings();instance.syncRevs=personalSync?.revisions(scope);installChartAlerts(instance,c);installRangeAI(instance,c);installTVPriceAxisAlert(instance,index);},
       onFavoritesChange:favs=>chartInstances.forEach(other=>other?.syncFavoritesFromStorage?.(favs)),
       onHideDrawingsChange:(hidden,count)=>toast(count?(hidden?`已隐藏全部绘图 (${count})`:'已显示全部绘图'):(hidden?'已开启隐藏绘图（当前图表暂无绘图）':'已关闭隐藏绘图')),
+      onLockDrawingsChange:(locked,count)=>toast(count?(locked?`已锁定全部绘图 (${count})`:'已解锁全部绘图'):(locked?'已开启锁定绘图（当前图表暂无绘图）':'已关闭锁定绘图')),
+      onHideIndicatorsChange:(hidden,count)=>toast(count?(hidden?`已隐藏全部指标 (${count})`:'已显示全部指标'):'当前图表暂无可隐藏的指标'),
+      onIndicatorsChange:({showMA})=>{if(showMA===false&&c.showMA){c.showMA=false;updateControls();dirty();}},
+      onRemoveObjectsChange:msg=>{if(msg)toast(msg);},
       onSelect:drawing=>{if(drawing?.type==='ainews')openNewsEvent(drawing.props?.event);else if(drawing?.type==='airange'&&!aiResearch?.busy){showResearchTab('ai');ensurePanel('ai');let context;try{context=rangeResearchContext({asset:assetById(c.assetId),timeframe:c.timeframe,bars:instance.options.bars,sourceData:instance.options.sourceData,anchors:drawing.anchors,drawingId:drawing.id,comparisons:instance.options.comparisons});context.drawingScope=instance.sharedScope;}catch{}try{if(drawing.props?.aiResearch)aiResearch?.showResult(drawing.props.aiResearch,context);else if(context)aiResearch?.prepareSelection(context);}catch(e){toast(e.message);}}}, onToolChange:name=>{if(workspaceName===state.workspace&&index===state.active){tool=name;$('#tool-hint').textContent=name==='cursor'?'滚轮缩放 · 拖动平移':(TOOL_CATALOG.find(t=>t.type===name)?.labelZh||name);}}
     });
     // A complete Vela state already owns drawings, native studies and viewport.
@@ -1222,7 +1226,7 @@ document.addEventListener('click',e=>{
     'magnet-toggle':()=>{magnet=!magnet;b.classList.toggle('active',magnet);b.setAttribute('aria-pressed',String(magnet));chartInstances.forEach(c=>c.update({magnet}));toast(magnet?'磁吸已开启：绘图吸附到开、高、低、收价格':'磁吸已关闭');},
     'undo-drawing':()=>chartInstances[state.active]?.undo(),'clear-drawing':()=>{chartInstances[state.active]?.clearDrawings();toast('已清空当前图绘图，可使用撤销恢复');},
     'all-drawing-tools':openAllTools,'drawing-objects':()=>chartInstances[state.active]?.openObjectTree(),
-    'drawing-help':()=>openUtility('绘图操作','',`<div class="shortcut-list"><div>取消绘制<kbd>Esc</kbd></div><div>线段按 45° 对齐<kbd>按住 Shift</kbd></div><div>临时强磁吸（放置锚点）<kbd>Ctrl / ⌘</kbd></div><div>多选绘图<kbd>Shift + 点击</kbd></div><div>克隆并拖动<kbd>Ctrl / ⌘ + 拖动</kbd></div><div>撤销 / 重做<kbd>⌘Z / ⌘⇧Z</kbd></div><div>删除选中绘图<kbd>Delete</kbd></div></div><p class="utility-copy">双击绘图打开设置。绘图对象面板可选择、锁定、隐藏和删除对象。磁吸支持关闭、弱、强三档。</p>`),
+    'drawing-help':()=>openUtility('绘图操作','',`<div class="shortcut-list"><div>锁定 / 解锁绘图<kbd>⌥L</kbd></div><div>隐藏 / 显示绘图<kbd>⌥H</kbd></div><div>取消绘制<kbd>Esc</kbd></div><div>线段按 45° 对齐<kbd>按住 Shift</kbd></div><div>临时强磁吸（放置锚点）<kbd>Ctrl / ⌘</kbd></div><div>多选绘图<kbd>Shift + 点击</kbd></div><div>克隆并拖动<kbd>Ctrl / ⌘ + 拖动</kbd></div><div>撤销 / 重做<kbd>⌘Z / ⌘⇧Z</kbd></div><div>删除选中绘图<kbd>Delete</kbd></div></div><p class="utility-copy">双击绘图打开设置。绘图对象面板可选择、锁定、隐藏和删除对象。磁吸支持关闭、弱、强三档。</p>`),
     'toggle-bottom':()=>{workspaceLayout?.togglePanel('bottom');},
     'apply-comparison':()=>{activeConfig().comparisons=$$('#compare-options input:checked').map(i=>i.value);closeDialog('compare-dialog');dirty();renderCharts();toast(activeConfig().comparisons.length?'已加入折线叠加 · 主图保留蜡烛与价格轴':'已移除所有比较品种');},
     'clear-research':resetResearch,'save-research':saveResearch,'retry-research':()=>runResearch(currentQuestion),'start-first-research':()=>runResearch(prompts[0].prompt),
@@ -1244,7 +1248,7 @@ $$('dialog').forEach(dialog=>dialog.addEventListener('click',e=>{if(e.target===d
 document.addEventListener('keydown',e=>{
   if(e.target.matches('input,textarea,select')||document.querySelector('dialog[open]'))return;
   if(e.key==='Escape'){closeChartMoreMenu();closeAxisPlusMenu();setTool('cursor');chartInstances.forEach(c=>c.cancelDrawing?.());}
-  if(e.altKey&&!e.metaKey&&!e.ctrlKey){if(e.code==='KeyA'){e.preventDefault();closeChartMoreMenu();closeAxisPlusMenu();openQuickAlertDialog(state.active,chartInstances[state.active]?.hoverPrice??null);return;}if(e.code==='KeyN'){e.preventDefault();if(typeof closeChartMoreMenu==='function')closeChartMoreMenu();editNote();return;}if(e.code==='KeyH'){e.preventDefault();chartInstances[state.active]?.toggleHideDrawings?.();return;}}
+  if(e.altKey&&!e.metaKey&&!e.ctrlKey){if(e.code==='KeyA'){e.preventDefault();closeChartMoreMenu();closeAxisPlusMenu();openQuickAlertDialog(state.active,chartInstances[state.active]?.hoverPrice??null);return;}if(e.code==='KeyN'){e.preventDefault();if(typeof closeChartMoreMenu==='function')closeChartMoreMenu();editNote();return;}if(e.code==='KeyH'){e.preventDefault();chartInstances[state.active]?.toggleHideDrawings?.();return;}if(e.code==='KeyL'){e.preventDefault();chartInstances[state.active]?.toggleLockDrawings?.();return;}}
   if(!e.metaKey&&!e.ctrlKey&&!e.altKey){const tools={t:'trend',h:'horizontal',r:'rect',m:'measure'};if(tools[e.key.toLowerCase()]){e.preventDefault();setTool(tools[e.key.toLowerCase()]);}if(e.key==='/'){e.preventDefault();openSymbols();}}
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){e.preventDefault();persist();}
 });

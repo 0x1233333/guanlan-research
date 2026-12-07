@@ -12,6 +12,14 @@ const TOOL_META_BY_TYPE = new Map(TOOL_CATALOG.map(t => [t.type, t]));
 const FAV_TOOLS_KEY = 'guanlan_fav_drawing_tools_v1';
 const FAV_INDS_KEY = 'guanlan_fav_indicators_v1';
 const FAV_BAR_POS_KEY = 'guanlan_fav_toolbar_pos_v1';
+const REMOVE_LOCKED_KEY = 'guanlan_remove_locked_drawings_v1';
+const readRemoveLockedPref = () => { try { return localStorage.getItem(REMOVE_LOCKED_KEY) === '1'; } catch { return false; } };
+const writeRemoveLockedPref = (v) => { try { localStorage.setItem(REMOVE_LOCKED_KEY, v ? '1' : '0'); } catch {} };
+const closeDtbMenu = () => {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('.vela-tv-dtb-menu').forEach(el => { el._cleanup?.(); el.remove(); });
+  document.querySelectorAll('.vela-host-dtb-arrow.open').forEach(el => el.classList.remove('open'));
+};
 const readSavedList = (key) => { try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return Array.isArray(v) ? v.map(x => String(x)).filter(Boolean) : null; } catch { return null; } };
 const writeSavedList = (key, list) => { try { localStorage.setItem(key, JSON.stringify([...new Set(list)])); } catch {} };
 const readFavBarPos = () => { try { const v = JSON.parse(localStorage.getItem(FAV_BAR_POS_KEY) || 'null'); return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: Number(v.x), y: Number(v.y) } : null; } catch { return null; } };
@@ -121,6 +129,8 @@ export class ChartSurface {
     this.hiddenBefore = new Map();
     this.lockedBefore = new Map();
     this.hideDrawings = false;
+    this.lockDrawings = false;
+    this.hideIndicators = false;
     this.suppressFavSync = false;
     this._indCatalog = null;
     this._favBarEl = null;
@@ -185,7 +195,24 @@ export class ChartSurface {
     for (const event of ['drawing:created', 'drawing:edited', 'drawing:removed', 'drawing:history', 'drawing:groups']) {
       this.unsubs.push(chart.on(event, () => { if (!this.suppress && !this.destroyed) { this.options.onDrawing?.(); this.scheduleStateChange(); } }));
     }
-    this.unsubs.push(chart.on('drawing:created', () => { if (!this.suppress && !this.destroyed && this.hideDrawings) { this.hideDrawings = false; this.syncHideDrawingsButton(); } }));
+    this.unsubs.push(chart.on('drawing:created', (ev) => {
+      if (this.suppress || this.destroyed) return;
+      if (this.hideDrawings) { this.hideDrawings = false; this.syncHideDrawingsButton(); }
+      if (this.lockDrawings) {
+        const createdId = ev?.id || ev?.drawing?.id;
+        const targets = createdId
+          ? this.getUserDrawings().filter(d => d.id === createdId && !d.locked)
+          : this.getUserDrawings().filter(d => !d.locked);
+        if (targets.length) {
+          const prev = this.suppress; this.suppress = true;
+          try {
+            for (const d of targets) if (!this.lockedBefore.has(d.id)) this.lockedBefore.set(d.id, false);
+            this.chart.drawings.updateMany(targets.map(d => ({ id: d.id, patch: { locked: true } })));
+          } finally { this.suppress = prev; }
+          this.options.onDrawing?.(); this.scheduleStateChange();
+        }
+      }
+    }));
     this.unsubs.push(chart.on('drawing:favorites', ({ favorites }) => { if (this.destroyed || this.suppressFavSync) return; const ordered = mergeOrdered(readSavedList(FAV_TOOLS_KEY), favorites || []); writeSavedList(FAV_TOOLS_KEY, ordered); this.renderTopbarFavorites(); this.options.onFavoritesChange?.(ordered); }));
     this.unsubs.push(chart.on('drawing:selected', ({ id, ids }) => {
       this.selectedId = id; this.selectedIds = ids;
@@ -401,7 +428,7 @@ export class ChartSurface {
   }
   destroy() {
     if (this.destroyed) return;
-    closeFavPopover();
+    closeFavPopover(); closeDtbMenu();
     this._favBarEl?.remove();
     this._favBarEl = null;
     this.destroyed = true;
@@ -497,8 +524,11 @@ export class ChartSurface {
         this.chart.setVisibleRange(range);
       }
       this.applyTheme();this.syncComparisonScale();this.notifyComparison();
-      const restoredDrawings = this.getDrawingList();
+      const restoredDrawings = this.getUserDrawings();
+      const restoredInds = this.getTechnicalIndicators();
       this.hideDrawings = restoredDrawings.length > 0 && restoredDrawings.every(d => d.visible === false);
+      this.lockDrawings = restoredDrawings.length > 0 && restoredDrawings.every(d => d.locked === true);
+      this.hideIndicators = restoredInds.length > 0 && restoredInds.every(h => h.visible === false);
       this.mountMergedToolbarActions();
       this.mountTopbarFavorites();
       this.options.magnetMode = this.chart.drawings.getSnapMode();
@@ -588,20 +618,63 @@ export class ChartSurface {
   nativeStyle(style = {}) {
     return { lineColor: style.color || style.lineColor || '#8b9cff', lineWidth: style.lineWidth || 1.5, lineStyle: style.lineStyle || 'solid', fillColor: style.color || style.fillColor || '#8b9cff', fillOpacity: style.fillOpacity ?? .08 };
   }
+  getUserDrawings() {
+    return this.getDrawingList().filter(d => d && d.type !== 'pricealert');
+  }
+  getTechnicalIndicators() {
+    return (this.chart.indicators?.() || []).filter(h => h && h.nativeType && h.nativeType !== HOST_COMPARE && h.nativeType !== 'compare');
+  }
+  syncLockDrawingsButton() {
+    const btn = this.container.querySelector('.vela-ws-toolbar [data-host-dtb="lock-drawings"]');
+    if (!btn) return;
+    btn.dataset.active = this.lockDrawings ? '1' : '0';
+    btn.title = this.lockDrawings ? '解锁全部绘图 (⌥L)' : '锁定全部绘图 (⌥L)';
+    btn.setAttribute('aria-label', btn.title);
+    const hit = btn.querySelector('.vela-dtb-hit');
+    if (hit) hit.innerHTML = this.lockDrawings
+      ? '<svg viewBox="0 0 16 16" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5"/><path d="M5.2 7V5.1a2.8 2.8 0 0 1 5.6 0V7"/><circle cx="8" cy="10.4" r="0.9" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 16 16" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5"/><path d="M5.2 7V5.1a2.8 2.8 0 0 1 5.3-1.3"/></svg>';
+  }
+  toggleLockDrawings(forceState) {
+    if (this.destroyed || !this.initialReady) return this.lockDrawings;
+    const entries = this.getUserDrawings();
+    const next = typeof forceState === 'boolean' ? forceState : !this.lockDrawings;
+    const prevSuppress = this.suppress;
+    this.suppress = true;
+    try {
+      if (next) {
+        this.setAllFlag('locked', true, this.lockedBefore);
+      } else if (this.lockedBefore.size) {
+        this.setAllFlag('locked', false, this.lockedBefore);
+      } else {
+        const toUnlock = entries.filter(item => item.locked === true);
+        if (toUnlock.length) this.chart.drawings.updateMany(toUnlock.map(item => ({ id: item.id, patch: { locked: false } })));
+      }
+      this.lockDrawings = next;
+      this.syncLockDrawingsButton();
+    } finally {
+      this.suppress = prevSuppress;
+    }
+    this.options.onDrawing?.();
+    this.scheduleStateChange();
+    this.options.onLockDrawingsChange?.(this.lockDrawings, entries.length);
+    return this.lockDrawings;
+  }
   syncHideDrawingsButton() {
     const btn = this.container.querySelector('.vela-ws-toolbar [data-host-dtb="hide-drawings"]');
     if (!btn) return;
-    btn.dataset.active = this.hideDrawings ? '1' : '0';
+    const active = this.hideDrawings || this.hideIndicators;
+    btn.dataset.active = active ? '1' : '0';
     btn.title = this.hideDrawings ? '显示全部绘图 (⌥H)' : '隐藏全部绘图 (⌥H)';
     btn.setAttribute('aria-label', btn.title);
     const hit = btn.querySelector('.vela-dtb-hit');
-    if (hit) hit.innerHTML = this.hideDrawings
+    if (hit) hit.innerHTML = active
       ? '<svg viewBox="0 0 16 16" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.5-5.4 6.5-5.4S14.5 8 14.5 8 12 13.4 8 13.4 1.5 8 1.5 8z" opacity=".45"/><path d="m3 13 10-10"/></svg>'
       : '<svg viewBox="0 0 16 16" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.5-5.4 6.5-5.4S14.5 8 14.5 8 12 13.4 8 13.4 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/></svg>';
   }
-  toggleHideDrawings(forceState) {
+  toggleHideDrawings(forceState, { notify = true } = {}) {
     if (this.destroyed || !this.initialReady) return this.hideDrawings;
-    const entries = this.getDrawingList();
+    const entries = this.getUserDrawings();
     const next = typeof forceState === 'boolean' ? forceState : !this.hideDrawings;
     const prevSuppress = this.suppress;
     this.suppress = true;
@@ -621,30 +694,198 @@ export class ChartSurface {
     }
     this.options.onDrawing?.();
     this.scheduleStateChange();
-    this.options.onHideDrawingsChange?.(this.hideDrawings, entries.length);
+    if (notify) this.options.onHideDrawingsChange?.(this.hideDrawings, entries.length);
     return this.hideDrawings;
+  }
+  toggleHideIndicators(forceState, { notify = true } = {}) {
+    if (this.destroyed || !this.initialReady) return this.hideIndicators;
+    const inds = this.getTechnicalIndicators();
+    const next = typeof forceState === 'boolean' ? forceState : !this.hideIndicators;
+    for (const h of inds) h.setVisible?.(!next);
+    this.hideIndicators = next;
+    this.syncHideDrawingsButton();
+    this.scheduleStateChange();
+    if (notify) this.options.onHideIndicatorsChange?.(this.hideIndicators, inds.length);
+    return this.hideIndicators;
+  }
+  removeDrawings({ includeLocked = readRemoveLockedPref() } = {}) {
+    if (this.destroyed || !this.initialReady) return 0;
+    const all = this.getUserDrawings();
+    const targets = includeLocked ? all : all.filter(d => !d.locked);
+    if (!targets.length) return 0;
+    const prevSuppress = this.suppress;
+    this.suppress = true;
+    try {
+      for (const d of targets) {
+        if (d.locked) this.chart.drawings.lock?.(d.id, false);
+        this.chart.drawings.remove(d.id);
+        this.hiddenBefore.delete(d.id);
+        this.lockedBefore.delete(d.id);
+      }
+      const rest = this.getUserDrawings();
+      this.hideDrawings = rest.length > 0 && rest.every(d => d.visible === false);
+      this.lockDrawings = rest.length > 0 && rest.every(d => d.locked === true);
+      this.syncHideDrawingsButton();
+      this.syncLockDrawingsButton();
+    } finally {
+      this.suppress = prevSuppress;
+    }
+    this.options.onDrawing?.();
+    this.scheduleStateChange();
+    return targets.length;
+  }
+  removeIndicators() {
+    if (this.destroyed || !this.initialReady) return 0;
+    const inds = this.getTechnicalIndicators();
+    if (!inds.length) return 0;
+    for (const h of inds) h.remove?.();
+    this.maHandle = null;
+    this.options.showMA = false;
+    this.hideIndicators = false;
+    this.syncHideDrawingsButton();
+    this.renderTopbarFavorites();
+    this.scheduleStateChange();
+    this.options.onIndicatorsChange?.({ removed: inds.length, showMA: false });
+    return inds.length;
+  }
+  openDtbPopover(kind, anchorEl, arrowBtn, buildMenu) {
+    const existing = document.querySelector('.vela-tv-dtb-menu');
+    const same = existing && existing.dataset.menuKind === kind && existing._anchor === anchorEl;
+    closeDtbMenu();
+    if (same || this.destroyed) return;
+    const menu = document.createElement('div');
+    menu.className = 'vela-tv-dtb-menu';
+    menu.dataset.menuKind = kind;
+    menu._anchor = anchorEl;
+    menu.setAttribute('role', 'menu');
+    const onOutside = (ev) => { if (!menu.contains(ev.target) && !anchorEl.contains(ev.target)) closeDtbMenu(); };
+    const onEsc = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); closeDtbMenu(); } };
+    menu._cleanup = () => { document.removeEventListener('pointerdown', onOutside, true); document.removeEventListener('keydown', onEsc, true); };
+    buildMenu(menu);
+    document.body.appendChild(menu);
+    arrowBtn?.classList.add('open');
+    const ar = anchorEl.getBoundingClientRect();
+    const mw = menu.offsetWidth || 236, mh = menu.offsetHeight || 170;
+    const left = Math.max(8, Math.min(ar.right + 6, window.innerWidth - mw - 8));
+    const top = Math.max(8, Math.min(ar.top - 4, window.innerHeight - mh - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onEsc, true);
+  }
+  openHideMenu(anchorEl, arrowBtn) {
+    this.openDtbPopover('hide', anchorEl, arrowBtn, (menu) => {
+      const dCount = this.getUserDrawings().length;
+      const iCount = this.getTechnicalIndicators().length;
+      const bothHidden = this.hideDrawings && this.hideIndicators;
+      const addItem = (label, disabled, onClick) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'vela-tv-dtb-item'; b.disabled = disabled;
+        b.textContent = label;
+        b.addEventListener('click', (e) => { e.stopPropagation(); closeDtbMenu(); onClick(); });
+        menu.appendChild(b);
+      };
+      addItem(this.hideDrawings ? `显示 ${dCount} 个绘图` : `隐藏 ${dCount} 个绘图`, dCount === 0, () => this.toggleHideDrawings());
+      addItem(this.hideIndicators ? `显示 ${iCount} 个指标` : `隐藏 ${iCount} 个指标`, iCount === 0, () => this.toggleHideIndicators());
+      addItem(bothHidden ? '显示绘图和指标' : '隐藏绘图和指标', dCount + iCount === 0, () => {
+        const next = !bothHidden;
+        if (dCount) this.toggleHideDrawings(next, { notify: false });
+        if (iCount) this.toggleHideIndicators(next, { notify: false });
+        this.options.onRemoveObjectsChange?.(next ? `已隐藏 ${dCount} 个绘图和 ${iCount} 个指标` : `已显示 ${dCount} 个绘图和 ${iCount} 个指标`);
+      });
+    });
+  }
+  openRemoveMenu(anchorEl, arrowBtn) {
+    this.openDtbPopover('remove', anchorEl, arrowBtn, (menu) => {
+      const renderItems = () => {
+        const includeLocked = readRemoveLockedPref();
+        const allDrawings = this.getUserDrawings();
+        const lockedCount = allDrawings.filter(d => d.locked).length;
+        const dCount = includeLocked ? allDrawings.length : (allDrawings.length - lockedCount);
+        const iCount = this.getTechnicalIndicators().length;
+        menu.replaceChildren();
+        const addItem = (label, disabled, title, onClick) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'vela-tv-dtb-item'; b.disabled = disabled;
+          if (title) b.title = title;
+          b.textContent = label;
+          b.addEventListener('click', (e) => { e.stopPropagation(); closeDtbMenu(); onClick(); });
+          menu.appendChild(b);
+        };
+        const lockHint = !includeLocked && lockedCount > 0 ? `已跳过 ${lockedCount} 个已锁定的绘图` : '';
+        addItem(`移除${dCount}个绘图`, dCount === 0, lockHint, () => {
+          const n = this.removeDrawings({ includeLocked });
+          this.options.onRemoveObjectsChange?.(n ? `已移除 ${n} 个绘图` : '没有可移除的绘图');
+        });
+        addItem(`移除${iCount}个指标`, iCount === 0, '', () => {
+          const m = this.removeIndicators();
+          this.options.onRemoveObjectsChange?.(m ? `已移除 ${m} 个指标` : '当前图表暂无指标');
+        });
+        addItem(`移除${dCount}个绘图和${iCount}个指标`, dCount + iCount === 0, lockHint, () => {
+          const n = this.removeDrawings({ includeLocked });
+          const m = this.removeIndicators();
+          this.options.onRemoveObjectsChange?.(n + m ? `已移除 ${n} 个绘图和 ${m} 个指标` : '没有可移除的对象');
+        });
+        const sep = document.createElement('div'); sep.className = 'vela-tv-dtb-sep'; menu.appendChild(sep);
+        const row = document.createElement('label'); row.className = 'vela-tv-dtb-toggle-row';
+        const lbl = document.createElement('span'); lbl.textContent = '始终删除锁定的绘图';
+        const sw = document.createElement('span'); sw.className = 'vela-tv-switch';
+        const chk = document.createElement('input'); chk.type = 'checkbox'; chk.checked = includeLocked;
+        const track = document.createElement('span'); track.className = 'vela-tv-switch-track';
+        chk.addEventListener('change', (e) => {
+          e.stopPropagation();
+          writeRemoveLockedPref(chk.checked);
+          renderItems();
+        });
+        row.addEventListener('click', (e) => e.stopPropagation());
+        sw.append(chk, track);
+        row.append(lbl, sw);
+        menu.appendChild(row);
+      };
+      renderItems();
+    });
   }
   mountMergedToolbarActions() {
     if (this.destroyed) return;
     const dtb = this.container.querySelector('.vela-ws-toolbar .vela-dtb');
-    if (!dtb || dtb.querySelector('[data-host-dtb]')) { this.syncHideDrawingsButton(); return; }
+    if (!dtb || dtb.querySelector('[data-host-dtb="lock-drawings"]')) { this.syncLockDrawingsButton(); this.syncHideDrawingsButton(); return; }
     const collapseBtn = dtb.querySelector('.vela-dtb-collapse');
     const sep = document.createElement('div'); sep.className = 'vela-host-dtb-sep';
+    const sep2 = document.createElement('div'); sep2.className = 'vela-host-dtb-sep';
     const makeBtn = (key, title, svg, onClick) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'vela-host-dtb-btn'; b.dataset.hostDtb = key;
       b.title = title; b.setAttribute('aria-label', title);
       b.innerHTML = `<span class="vela-dtb-hit">${svg}</span>`;
-      b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); onClick(b); });
       return b;
     };
+    const arrowSvg = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 2 3 3-3 3"/></svg>';
+    const makeSplitCell = (key, mainBtn, onMenu) => {
+      const cell = document.createElement('div');
+      cell.className = 'vela-host-dtb-cell'; cell.dataset.hostDtbCell = key;
+      const arrow = document.createElement('button');
+      arrow.type = 'button'; arrow.className = 'vela-host-dtb-arrow'; arrow.dataset.hostDtbArrow = key;
+      arrow.title = '更多选项'; arrow.setAttribute('aria-label', '更多选项');
+      arrow.innerHTML = arrowSvg;
+      arrow.addEventListener('click', (e) => { e.stopPropagation(); onMenu(cell, arrow); });
+      cell.append(mainBtn, arrow);
+      return { cell, arrow };
+    };
+    const lockBtn = makeBtn('lock-drawings', '锁定全部绘图 (⌥L)', '', () => this.toggleLockDrawings());
     const hideBtn = makeBtn('hide-drawings', '隐藏全部绘图 (⌥H)', '', () => this.toggleHideDrawings());
+    const { cell: hideCell } = makeSplitCell('hide', hideBtn, (cell, arrow) => this.openHideMenu(cell, arrow));
+    let removeArrowRef = null;
+    const removeBtn = makeBtn('remove-objects', '移除绘图与指标', '<svg viewBox="0 0 16 16" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.2h11M6 4.2V2.6h4v1.6M4.1 4.2l.7 9.1h6.4l.7-9.1M6.6 6.8v4.3M9.4 6.8v4.3"/></svg>', () => this.openRemoveMenu(removeCell, removeArrowRef));
+    const { cell: removeCell, arrow: removeArrow } = makeSplitCell('remove', removeBtn, (cell, arrow) => this.openRemoveMenu(cell, arrow));
+    removeArrowRef = removeArrow;
     const allBtn = makeBtn('all-tools', '全部绘图工具', '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>', () => document.querySelector('#all-drawing-tools')?.click());
     const objBtn = makeBtn('objects', '绘图对象树', '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>', () => this.openObjectTree(true));
     const helpBtn = makeBtn('help', '绘图操作说明', '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4M12 17h.01"/></svg>', () => document.querySelector('#drawing-help')?.click());
-    const nodes = [sep, hideBtn, allBtn, objBtn, helpBtn];
+    const nodes = [sep, lockBtn, hideCell, removeCell, sep2, allBtn, objBtn, helpBtn];
     if (collapseBtn) nodes.forEach(n => dtb.insertBefore(n, collapseBtn));
     else nodes.forEach(n => dtb.appendChild(n));
+    this.syncLockDrawingsButton();
     this.syncHideDrawingsButton();
   }
   async ensureIndicatorCatalog() {
@@ -1085,7 +1326,7 @@ export class ChartSurface {
   }
   setAllFlag(key, enabled, before) {
     const restrictive = key === 'visible' ? !enabled : enabled;
-    const entries = this.getDrawingList();
+    const entries = this.getUserDrawings();
     if (restrictive) {
       for (const item of entries) if (!before.has(item.id)) before.set(item.id, item[key]);
       this.chart.drawings.updateMany(entries.map((item) => ({ id: item.id, patch: { [key]: enabled } })));

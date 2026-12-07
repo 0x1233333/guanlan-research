@@ -414,3 +414,26 @@ body.tv-mobile dialog.modal{width:100vw!important;max-width:100vw!important;max-
 .timeframe-menu button.active small{color:inherit}
 .timeframe-menu button.unavailable>span{color:var(--muted)}
 @media(max-width:800px){.timeframe-menu button{min-height:40px}}
+.vela-host-dtb-cell{position:relative;width:100%;height:38px;display:flex;align-items:center;justify-content:center;flex:none}
+.vela-host-dtb-cell .vela-host-dtb-btn{flex:1;height:100%}
+.vela-host-dtb-arrow{position:absolute;right:1px;top:50%;transform:translateY(-50%);width:11px;height:28px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:4px;background:transparent;color:var(--dim);opacity:0;cursor:pointer;transition:opacity .12s,background-color .12s,color .12s}
+.vela-host-dtb-cell:hover .vela-host-dtb-arrow,.vela-host-dtb-arrow:hover,.vela-host-dtb-arrow.open{opacity:1;color:var(--text);background:var(--raised)}
+.vela-host-dtb-arrow svg{width:9px!important;height:9px!important;display:block;transition:transform .12s}
+.vela-host-dtb-arrow.open svg{transform:rotate(180deg)}
+.vela-tv-dtb-menu{position:fixed;z-index:220;min-width:228px;max-width:min(280px,calc(100vw - 16px));padding:6px 0;border-radius:10px;background:#ffffff;color:#131722;border:1px solid #e0e3eb;box-shadow:0 12px 32px rgba(15,23,42,.22);display:flex;flex-direction:column;font-family:var(--font);font-size:13.5px}
+:root[data-theme="dark"] .vela-tv-dtb-menu{background:#1e222d;color:#d1d4dc;border-color:#2a2e39;box-shadow:0 14px 36px rgba(0,0,0,.5)}
+.vela-tv-dtb-item{display:flex;align-items:center;justify-content:space-between;gap:10px;width:calc(100% - 12px);margin:1px 6px;padding:8px 12px;border-radius:6px;border:0;background:transparent;color:inherit;text-align:left;font:400 13.5px/1.3 var(--font);cursor:pointer}
+.vela-tv-dtb-item:hover:not(:disabled),.vela-tv-dtb-item:focus-visible:not(:disabled){background:#f0f3fa;color:#131722;outline:0}
+:root[data-theme="dark"] .vela-tv-dtb-item:hover:not(:disabled),:root[data-theme="dark"] .vela-tv-dtb-item:focus-visible:not(:disabled){background:#2a2e39;color:#f0f3fa}
+.vela-tv-dtb-item:disabled{opacity:.42;cursor:not-allowed}
+.vela-tv-dtb-item small{font-size:11.5px;color:var(--dim)}
+.vela-tv-dtb-sep{height:1px;background:#e0e3eb;margin:5px 0}
+:root[data-theme="dark"] .vela-tv-dtb-sep{background:#2a2e39}
+.vela-tv-dtb-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 14px 6px 18px;font:400 13.5px/1.3 var(--font);color:inherit;cursor:pointer;user-select:none}
+.vela-tv-switch{position:relative;display:inline-flex;align-items:center;width:36px;height:20px;flex:none;cursor:pointer}
+.vela-tv-switch input{position:absolute;opacity:0;width:0;height:0}
+.vela-tv-switch-track{width:36px;height:20px;border-radius:999px;background:#9598a1;transition:background-color .16s ease;position:relative}
+:root[data-theme="dark"] .vela-tv-switch-track{background:#434651}
+.vela-tv-switch-track::after{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .16s ease}
+.vela-tv-switch input:checked+.vela-tv-switch-track{background:#2962ff}
+.vela-tv-switch input:checked+.vela-tv-switch-track::after{transform:translateX(16px)}
