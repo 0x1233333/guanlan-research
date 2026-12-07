@@ -22,7 +22,7 @@ export function patchVelaSource(source){
  const start=source.indexOf('    this.onWheel = (e) => {'),end=source.indexOf('\n    };',start);
  if(start<0||end<0)throw Error('Vela wheel handler missing');
  let wheel=source.slice(start,end).replace('const { x, y } = this.local(e);','const { x, y } = this.local(e);\n      const factor=e.deltaMode===1?32:e.deltaMode===2?400:1,dx=e.deltaX*factor,dy=Math.max(-180,Math.min(180,e.deltaY*factor));');
- wheel=wheel.replaceAll('e.deltaY !== 0','dy !== 0').replaceAll('e.deltaY * WHEEL','dy * WHEEL').replace('wheelPanDelta(e.deltaX, e.deltaY,','wheelPanDelta(dx, e.deltaY*factor,');source=source.slice(0,start)+wheel+source.slice(end);
+ wheel=wheel.replaceAll('WHEEL_ZOOM_K','(this.guanlanWheelZoomK ?? WHEEL_ZOOM_K)').replaceAll('e.deltaY !== 0','dy !== 0').replaceAll('e.deltaY * WHEEL','dy * WHEEL').replace('wheelPanDelta(e.deltaX, e.deltaY,','wheelPanDelta(dx, e.deltaY*factor,');source=source.slice(0,start)+wheel+source.slice(end);
  replace('var CANDLE_BODY_MIN_SPACING = 3;', 'var CANDLE_BODY_MIN_SPACING = 1.1;');
  replace('var CANDLE_WICK_W = 1.5;', 'var CANDLE_WICK_W = 1.25;');
  replace('var CANDLE_AGG_MAX_SPACING = 1;', 'var CANDLE_AGG_MAX_SPACING = 0.45;');

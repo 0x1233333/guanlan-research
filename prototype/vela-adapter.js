@@ -1,3 +1,4 @@
+import {applyChartInteraction} from './interaction-settings.js';
 import {TV_INTERVALS,TIMEFRAME_SECONDS,normalizeTimeframe} from './timeframes.js';
 /**
  * Bridge to Apache-2.0 Vela Core; reproducible visual/gesture patches live in
@@ -185,7 +186,7 @@ export class ChartSurface {
       timeframes: [velaTimeframe(this.options.timeframe)],
     });
     const chart = this.chart;
-    chart.renderer.set?.("zoomAnchor", "cursor");
+    this.applyInteractionSettings();
     this.analysisTools=globalThis.VelaAnalysis?.installAnalysisData?.(chart,{element:container,source:()=>this.analysisSource(),loadBars:async request=>{
       const response=await this.options.loadBars?.(this.options.asset.id,request.preferredTimeframe,{from:request.from,to:request.to,limit:request.maxBars});
       if(!response)throw new Error('数据源暂不可用');
@@ -243,6 +244,7 @@ export class ChartSurface {
     this.readyPromise = chart.ready().then(() => {
       if (this.destroyed) return;
       this.initialReady = true;
+      this.applyInteractionSettings();
       try {
         if (this.pendingNativeState) {
           const nativeState = this.pendingNativeState;
@@ -523,7 +525,7 @@ export class ChartSurface {
       if (!this.restoreViewport(saved.viewport) && range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.from < range.to) {
         this.chart.setVisibleRange(range);
       }
-      this.applyTheme();this.syncComparisonScale();this.notifyComparison();
+      this.applyTheme();this.applyInteractionSettings();this.syncComparisonScale();this.notifyComparison();
       const restoredDrawings = this.getUserDrawings();
       const restoredInds = this.getTechnicalIndicators();
       this.hideDrawings = restoredDrawings.length > 0 && restoredDrawings.every(d => d.visible === false);
@@ -538,6 +540,7 @@ export class ChartSurface {
       this.restoringState = false;
     }
   }
+  applyInteractionSettings() { applyChartInteraction(this.chart); }
   applyTheme() {
     if(this.destroyed)return;
     const theme=getChartTheme();

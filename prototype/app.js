@@ -1,5 +1,6 @@
+import {readInteraction,mountInteractionSettings} from './interaction-settings.js';
 import {updateWatchDetailCard} from './watch-detail.js';
-import {TIMEFRAMES as TIMEFRAME_IDS,TIMEFRAME_SECONDS,timeframeLabel as tfLabel,timeframeFromVela,sourceTimeframes,unsupportedTimeframeMessage} from './timeframes.js';
+import {migrateWorkspaceTimeframes,TIMEFRAMES as TIMEFRAME_IDS,TIMEFRAME_SECONDS,timeframeLabel as tfLabel,timeframeFromVela,sourceTimeframes,unsupportedTimeframeMessage} from './timeframes.js';
 import {mountTimeframePicker} from './timeframe-picker.js';
 import {acceptProxy,proxyAccepted} from './refresh-policy.js';
 import {publicAsset,assetFromId} from './market-symbols.js';
@@ -94,7 +95,7 @@ const defaultChart = id => ({ assetId:id, source:'auto', timeframe:(globalThis.i
 const defaults = () => ({version:1,workspace:'global',layout:(globalThis.innerWidth&&globalThis.innerWidth<=800)?1:(globalThis.innerWidth&&globalThis.innerWidth<=1100)?2:4,active:0,sync:true,global:['spx','gold','btc','hsi'].map(defaultChart),compare:[{...defaultChart('spx'),comparisons:['gold','btc','dxy']}],drawings:{},notes:[],alerts:[]});
 let state=defaults(),saved=false;
 try {
-  const stored=JSON.parse(localStorage.getItem(STORAGE_KEY));
+  const stored=migrateWorkspaceTimeframes(JSON.parse(localStorage.getItem(STORAGE_KEY)));
   if(stored?.version===1 && Array.isArray(stored.global) && stored.global.length===4){
     for(const c of [...stored.global,...(stored.compare||[])])for(const id of [c?.assetId,...(c?.comparisons||[])])ensureAsset(id);
     const validConfig=c=>ASSETS.some(a=>a.id===c?.assetId)&&TIMEFRAMES.has(c.timeframe)&&Array.isArray(c.comparisons)&&c.comparisons.every(id=>ASSETS.some(a=>a.id===id));
@@ -355,6 +356,7 @@ function openWatchHeaderMenu(anchorBtn){
 }
 function renderWatchTabs(){
   const tabs=$('#watchlist-tabs');if(!tabs)return;
+  tabs.hidden=readInteraction().marketCategories==='list';
   const keys=orderedWatchTabKeys();
   if(!keys.includes(watchGroup)){watchGroup=keys[0]||'all';}
   const hdrName=$('#watch-header-name');if(hdrName)hdrName.textContent=watchGroup==='all'?'全部':watchGroup;
@@ -1273,13 +1275,14 @@ function openTradingViewAccount(){
 }
 
 function openSettings(section='appearance'){
-  openUtility('工作台设置','',`<div class="settings-tabs" role="tablist"><button data-settings-tab="appearance" role="tab">外观</button><button data-settings-tab="data" role="tab">数据源</button><button data-settings-tab="ai" role="tab">AI 接入</button><button data-settings-tab="sync" role="tab">个人同步</button><button data-settings-tab="workspace" role="tab">工作区</button></div><div id="settings-section" class="settings-section"></div>`);
+  openUtility('工作台设置','',`<div class="settings-tabs" role="tablist"><button data-settings-tab="appearance" role="tab">外观</button><button data-settings-tab="interaction" role="tab">图表与列表</button><button data-settings-tab="data" role="tab">数据源</button><button data-settings-tab="ai" role="tab">AI 接入</button><button data-settings-tab="sync" role="tab">个人同步</button><button data-settings-tab="workspace" role="tab">工作区</button></div><div id="settings-section" class="settings-section"></div>`);
   let settingsCleanup=()=>{};utilityCleanup=()=>settingsCleanup();
   const mount=tab=>{
     settingsCleanup();settingsCleanup=()=>{};
     $$('#utility-content [data-settings-tab]').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.settingsTab===tab)));
     const container=$('#settings-section');
     if(tab==='appearance')mountThemeSettings(container,themeController);
+    else if(tab==='interaction')mountInteractionSettings(container,{onChange:()=>{chartInstances.forEach(chart=>chart.applyInteractionSettings());renderWatchTabs();}});
     else if(tab==='sync'){if(personalSync){const mounted=mountSyncSettings(container,personalSync);settingsCleanup=()=>mounted.destroy();}else container.textContent='本地存储尚未就绪';}
     else if(tab==='workspace')container.innerHTML=`<p class="settings-hint">绘图与笔记保存在本机 IndexedDB，可在“个人同步”中连接服务器。面板布局保留在此设备。</p><div class="utility-actions"><button class="secondary-button" id="reset-layout">恢复默认图表布局</button><button class="primary-button" id="settings-save">保存工作区</button></div>`;
     else if(tab==='data'){const mounted=mountDataSourceSettings(container,{onChanged:catalog=>{applyMarketCatalog(catalog);invalidateMarketData();renderCharts();void refreshWatchlist();},onError:error=>toast(error.message)});settingsCleanup=()=>mounted.destroy();}
@@ -1439,7 +1442,7 @@ const webSession=await readWebSession();if(webSession.blocked)return;
 try{
   if(navigator.locks){const acquired=await new Promise((resolve,reject)=>{navigator.locks.request('guanlan-workspace-writer',{ifAvailable:true},lock=>{resolve(!!lock);return lock?new Promise(()=>{}):undefined;}).catch(reject);});if(!acquired)throw Error('同一浏览器已打开此工作区。请关闭旧页面后刷新，避免两个页面同时覆盖本机资料。');}
   personalSync=await new PersonalSync({onChange:()=>applyShared(),onStatus:updateSyncStatus}).open();
-  const previous=await personalSync.store.read('meta','deviceWorkspace');if(previous)state={...state,...previous};
+  const previous=await personalSync.store.read('meta','deviceWorkspace');if(previous)state={...state,...migrateWorkspaceTimeframes(previous)};
   if(!personalSync.meta.migrated){await personalSync.store.write([{store:'meta',key:'legacyBackup',value:structuredClone(state)}]);await personalSync.migrate(state);}
   if(webSession.enabled&&!webSession.offline&&(!personalSync.meta.config||personalSync.meta.config.url===location.origin))await personalSync.connect({url:location.origin,session:true,deviceName:personalSync.meta.deviceName});
   if(!webSession.enabled&&(!personalSync.meta.config||personalSync.meta.config.url==='guanlan://app')){

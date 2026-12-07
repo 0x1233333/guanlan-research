@@ -7,8 +7,8 @@ import {fetchTradingView,tradingViewFailure,encodeTVMessage,decodeTVFrames} from
 import {publicAsset} from '../prototype/market-symbols.js';
 import {normalizeCustomConfig,fetchCustomProvider} from '../market-data/custom-provider.mjs';
 
-test('fifteen display intervals keep minutes distinct from months and round-trip Vela',()=>{
-  assert.deepEqual(TIMEFRAME_OPTIONS.map(t=>t.label),['1m','3m','5m','10m','15m','30m','1H','4H','1D','3D','1W','1M','3M','6M','12M']);
+test('fourteen display intervals keep minutes distinct from months and round-trip Vela',()=>{
+  assert.deepEqual(TIMEFRAME_OPTIONS.map(t=>t.label),['1m','3m','5m','15m','30m','1H','4H','1D','3D','1W','1M','3M','6M','12M']);
   assert.equal(normalizeTimeframe('1M'),'1mo');assert.equal(normalizeTimeframe('1m'),'1m');
   for(const t of TIMEFRAME_OPTIONS){assert.equal(normalizeTimeframe(t.label),t.id);assert.equal(timeframeLabel(t.id),t.label);assert.equal(timeframeFromVela(TV_INTERVALS[t.id]),t.id);}
 });

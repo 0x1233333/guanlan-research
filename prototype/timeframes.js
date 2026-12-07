@@ -1,14 +1,15 @@
 // Stable storage/API IDs retain 1mo and 1y; display labels are case-sensitive.
 export const TIMEFRAME_OPTIONS = [
   ['1m','1m','分钟',60],['3m','3m','分钟',180],['5m','5m','分钟',300],
-  ['10m','10m','分钟',600],['15m','15m','分钟',900],['30m','30m','分钟',1800],
+  ['15m','15m','分钟',900],['30m','30m','分钟',1800],
   ['1h','1H','小时',3600],['4h','4H','小时',14400],
   ['1d','1D','日 / 周',86400],['3d','3D','日 / 周',259200],['1w','1W','日 / 周',604800],
   ['1mo','1M','月',2678400],['3mo','3M','月',8035200],
   ['6mo','6M','月',16070400],['1y','12M','月',31622400],
 ].map(([id,label,group,seconds])=>Object.freeze({id,label,group,seconds}));
-export const TIMEFRAMES = Object.freeze(TIMEFRAME_OPTIONS.map(t=>t.id));
-export const TIMEFRAME_SECONDS = Object.freeze(Object.fromEntries(TIMEFRAME_OPTIONS.map(t=>[t.id,t.seconds])));
+// 10m is retained only for old API/configuration records; it is absent from the picker.
+export const TIMEFRAMES = Object.freeze([...TIMEFRAME_OPTIONS.map(t=>t.id),'10m']);
+export const TIMEFRAME_SECONDS = Object.freeze({...Object.fromEntries(TIMEFRAME_OPTIONS.map(t=>[t.id,t.seconds])),'10m':600});
 const aliases=new Map(TIMEFRAME_OPTIONS.map(t=>[t.label,t.id]));
 export const normalizeTimeframe=value=>aliases.get(value)||value;
 export const timeframeLabel=value=>TIMEFRAME_OPTIONS.find(t=>t.id===normalizeTimeframe(value))?.label||String(value||'');
@@ -24,3 +25,9 @@ export const SOURCE_TIMEFRAMES=Object.freeze({
 });
 export const sourceTimeframes=mapping=>SOURCE_TIMEFRAMES[mapping.id]||mapping.timeframes||[];
 export const unsupportedTimeframeMessage=(source,timeframe)=>`${source} · ${timeframeLabel(timeframe)}：没有对应划分的数据`;
+
+// Keep drawings/native state and notes intact when retiring an old display interval.
+export function migrateWorkspaceTimeframes(state){
+  if(!state||typeof state!=='object')return state;
+  const next={...state};for(const key of ['global','compare'])if(Array.isArray(state[key]))next[key]=state[key].map(c=>c?.timeframe==='10m'?{...c,timeframe:'15m'}:c);return next;
+}

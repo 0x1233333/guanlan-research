@@ -499,3 +499,7 @@ body.tv-mobile #watchlist-tabs button{touch-action:pan-x!important}
 body.tv-mobile .watchlist-tabs .watch-tab-circle{width:28px!important;height:28px!important;min-width:28px!important;padding:0!important;border-radius:50%!important;font-size:12px!important}
 body.tv-mobile .watchlist-tabs .watch-tab-circle.is-two{font-size:10px!important}
 @media(max-width:800px),(pointer:coarse){body:not(.tv-mobile) .watchlist-tabs{display:flex!important;flex-wrap:nowrap!important;gap:6px!important;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;touch-action:pan-x!important;overscroll-behavior-x:contain;padding:6px 12px!important}#watchlist-tabs button{touch-action:pan-x!important}.watchlist-tabs .watch-tab-circle{width:28px!important;height:28px!important;min-width:28px!important;font-size:12px!important}.watchlist-tabs .watch-tab-circle.is-two{font-size:10px!important}}
+
+#watchlist-tabs[hidden]{display:none!important}
+#zoom-step{width:100%;accent-color:var(--mint)}
+#zoom-step-value{float:right;font-variant-numeric:tabular-nums}

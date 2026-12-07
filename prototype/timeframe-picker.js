@@ -3,10 +3,10 @@ import {TIMEFRAME_OPTIONS,timeframeLabel} from './timeframes.js';
 const FAV_STORAGE_KEY='research.terminal.favTimeframes.v1';
 const DEFAULT_FAVS=[];
 const ALL_IDS=TIMEFRAME_OPTIONS.map(t=>t.id);
-const SHORT_LABELS={'1m':'1分','3m':'3分','5m':'5分','10m':'10分','15m':'15分','30m':'30分','1h':'1小时','4h':'4小时','1d':'天','3d':'3天','1w':'周','1mo':'月','3mo':'3月','6mo':'6月','1y':'12月'};
-const FULL_LABELS={'1m':'1 分钟','3m':'3 分钟','5m':'5 分钟','10m':'10 分钟','15m':'15 分钟','30m':'30 分钟','1h':'1 小时','4h':'4 小时','1d':'1 天','3d':'3 天','1w':'1 周','1mo':'1 月','3mo':'3 月','6mo':'6 月','1y':'12 月'};
+const SHORT_LABELS={'1m':'1分','3m':'3分','5m':'5分','15m':'15分','30m':'30分','1h':'1小时','4h':'4小时','1d':'天','3d':'3天','1w':'周','1mo':'月','3mo':'3月','6mo':'6月','1y':'12月'};
+const FULL_LABELS={'1m':'1 分钟','3m':'3 分钟','5m':'5 分钟','15m':'15 分钟','30m':'30 分钟','1h':'1 小时','4h':'4 小时','1d':'1 天','3d':'3 天','1w':'1 周','1mo':'1 月','3mo':'3 月','6mo':'6 月','1y':'12 月'};
 const GROUPS=[
-  ['分',['1m','3m','5m','10m','15m','30m']],
+  ['分',['1m','3m','5m','15m','30m']],
   ['小时',['1h','4h']],
   ['天',['1d','3d','1w','1mo','3mo','6mo','1y']],
 ].map(([g,ids])=>[g,ids.filter(id=>ALL_IDS.includes(id))]).filter(([,ids])=>ids.length);
@@ -69,7 +69,7 @@ export function mountTimeframePicker(trigger,{onSelect}){
     favBar.innerHTML=shown.map(id=>{
       const available=supportedList.includes(id),selected=id===current;
       const cls=['tv-tf-btn',selected?'active':'',!available?'unavailable':''].filter(Boolean).join(' ');
-      return `<button type="button" class="${cls}" data-timeframe="${id}" aria-pressed="${selected}" title="${FULL_LABELS[id]||timeframeLabel(id)}${available?'':'（当前来源不支持）'}">${SHORT_LABELS[id]||timeframeLabel(id)}</button>`;
+      return `<button type="button" class="${cls}" data-timeframe="${id}" aria-pressed="${selected}" title="${FULL_LABELS[id]||timeframeLabel(id)}${available?'':'（当前来源不支持）'}">${timeframeLabel(id)}</button>`;
     }).join('');
   };
   const renderStars=()=>{
@@ -87,7 +87,7 @@ export function mountTimeframePicker(trigger,{onSelect}){
   });
   const position=()=>{const r=trigger.getBoundingClientRect(),width=Math.min(220,innerWidth-16),x=host?.classList.contains('has-favs')?r.right-width:r.left;menu.style.width=`${width}px`;menu.style.left=`${Math.max(8,Math.min(x,innerWidth-width-8))}px`;menu.style.top=`${Math.min(r.bottom+5,innerHeight-90)}px`;menu.style.maxHeight=`${Math.max(120,innerHeight-r.bottom-16)}px`;};
   const close=(focus=false)=>{menu.hidden=true;trigger.setAttribute('aria-expanded','false');if(focus)trigger.focus();};
-  const open=()=>{menu.hidden=false;position();trigger.setAttribute('aria-expanded','true');const b=optButtons.find(b=>b.dataset.timeframe===current)||optButtons[0];b?.focus({preventScroll:true});b?.scrollIntoView({block:'nearest'});};
+  const open=()=>{menu.hidden=false;position();trigger.setAttribute('aria-expanded','true');const b=optButtons.find(b=>b.dataset.timeframe===current)||optButtons[0];const section=b?.closest('.tv-tf-sec');section?.classList.remove('collapsed');section?.querySelector('.tv-tf-sec-head')?.setAttribute('aria-expanded','true');b?.focus({preventScroll:true});b?.scrollIntoView({block:'nearest'});};
   trigger.addEventListener('click',()=>menu.hidden?open():close());
   trigger.addEventListener('keydown',e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();open();}});
   menu.addEventListener('click',e=>{
@@ -98,11 +98,11 @@ export function mountTimeframePicker(trigger,{onSelect}){
     e.stopPropagation();close(true);void onSelect(b.dataset.timeframe);
   });
   menu.addEventListener('keydown',e=>{
-    const i=optButtons.indexOf(document.activeElement);let next;
-    if(e.key==='ArrowDown')next=(i+1)%optButtons.length;
-    if(e.key==='ArrowUp')next=(i+optButtons.length-1)%optButtons.length;
-    if(e.key==='Home')next=0;if(e.key==='End')next=optButtons.length-1;
-    if(next!==undefined){e.preventDefault();optButtons[next]?.focus();}
+    const visible=optButtons.filter(b=>!b.closest('.tv-tf-sec')?.classList.contains('collapsed'));const i=visible.indexOf(document.activeElement);let next;
+    if(e.key==='ArrowDown')next=(i+1)%visible.length;
+    if(e.key==='ArrowUp')next=(i+visible.length-1)%visible.length;
+    if(e.key==='Home')next=0;if(e.key==='End')next=visible.length-1;
+    if(next!==undefined){e.preventDefault();visible[next]?.focus();}
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true);}
     if(e.key==='Tab')close();
   });
@@ -114,7 +114,7 @@ export function mountTimeframePicker(trigger,{onSelect}){
   return {close,update(value,supported){
     current=value;supportedList=Array.isArray(supported)?supported:[...ALL_IDS];
     const lblEl=trigger.querySelector('[data-timeframe-label]');
-    if(lblEl)lblEl.textContent=SHORT_LABELS[value]||timeframeLabel(value);
+    if(lblEl)lblEl.textContent=timeframeLabel(value);
     trigger.setAttribute('aria-label',`更多周期 · 当前 ${FULL_LABELS[value]||timeframeLabel(value)}`);
     trigger.title=`更多周期（当前 ${FULL_LABELS[value]||timeframeLabel(value)}）`;
     for(const b of optButtons){
