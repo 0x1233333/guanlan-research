@@ -72,13 +72,13 @@ test('saving a result admits one write, disables repeat saves, and permits retry
   save.reject(Error('temporary save error'));await first;assert.equal($('save').disabled,false);await $('save').fire('click');assert.equal(writes,2);assert.equal($('save').disabled,true);await $('save').fire('click');assert.equal(writes,2);
 });
 
-test('settings lock provider and API edits during discovery and ignore stale provider responses',async t=>{
-  const {container,$}=dom(t),status=defer();
-  t.mock.method(globalThis,'fetch',url=>url.endsWith('/settings')?Promise.resolve(json({settings})):status.promise);
-  const panel=mountAISettings(container);t.after(()=>panel.destroy());await flush();assert.equal($('provider').disabled,true);assert.equal($('format').disabled,true);assert.equal($('test').disabled,true);
-  // A programmatic change also invalidates an earlier status request.
-  $('provider').value='api';await $('provider').fire('change');status.resolve(json({status:connected('codex')}));await flush();
-  assert.equal($('model-select').value,'api-real');assert.equal($('model-select').children.some(item=>item.value==='codex-real'),false);assert.match($('status').textContent,/尚未检查/);assert.equal($('provider').disabled,false);
+test('initial discovery leaves settings editable and ignores a late response after switching provider',async t=>{
+  const {container,$}=dom(t),codex=defer(),api=defer();
+  t.mock.method(globalThis,'fetch',url=>url.endsWith('/settings')?Promise.resolve(json({settings})):url.includes('/codex/')?codex.promise:api.promise);
+  const panel=mountAISettings(container);t.after(()=>panel.destroy());await flush();assert.equal($('provider').disabled,false);assert.equal($('format').disabled,false);assert.equal($('test').disabled,false);
+  $('provider').value='api';await $('provider').fire('change');codex.resolve(json({status:connected('codex')}));await flush();
+  assert.equal($('model-select').value,'api-real');assert.equal($('model-select').children.some(item=>item.value==='codex-real'),false);
+  api.resolve(json({status:connected('api')}));await flush();assert.equal($('provider').disabled,false);assert.equal($('model-select').value,'api-real');
 });
 
 test('closing settings while discovery is pending prevents a late connection update',async t=>{

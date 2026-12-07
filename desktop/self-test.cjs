@@ -37,4 +37,23 @@ async function checkUpgradeStorage(window){
     return {oldPageCacheCleared:true,oldWorkerCleared:true,localStorageRestored:hadMarker,indexedDBRestored:!!note&&!!drawing,stalePageSeeded:true};
   })()`);
 }
-module.exports={checkUpgradeStorage};
+async function checkSettingsNavigation(window){
+  return window.webContents.executeJavaScript(`(async()=>{
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,60));
+    document.querySelector('#settings').click();
+    const visited=[];
+    for(let round=0;round<3;round++)for(const name of ['ai','appearance','interaction','data','sync','workspace']){
+      document.querySelector('[data-settings-tab="'+name+'"]').click();await pause();
+      const host=document.querySelector('#settings-section'),root=host.shadowRoot||host;
+      if(!root.textContent.trim()||!root.querySelector('button,input,select'))throw Error('设置标签为空：'+name);
+      if(name!=='ai'&&host.shadowRoot)throw Error('旧 AI ShadowRoot 隐藏其他标签');
+      visited.push(name);
+    }
+    document.querySelector('#utility-dialog [data-close]').click();
+    const button=document.createElement('button');button.disabled=true;document.body.append(button);
+    const disabledCursor=getComputedStyle(button).cursor;button.remove();
+    if(disabledCursor==='wait'||disabledCursor==='progress')throw Error('不可用按钮仍显示等待指针');
+    return {transitions:visited.length,blankPanels:0,disabledCursor};
+  })()`);
+}
+module.exports={checkUpgradeStorage,checkSettingsNavigation};

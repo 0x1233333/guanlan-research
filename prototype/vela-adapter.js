@@ -1,4 +1,4 @@
-import {applyChartInteraction} from './interaction-settings.js';
+import {applyChartInteraction,bindChartInteraction,initializeAnimationSettings,animationOptions,withGlobalAnimations} from './interaction-settings.js';
 import {TV_INTERVALS,TIMEFRAME_SECONDS,normalizeTimeframe} from './timeframes.js';
 import {projectDisplayBars} from './live-candle.js';
 /**
@@ -161,6 +161,7 @@ export class ChartSurface {
       listSymbols: async () => [...this.sources].map(([ticker, { asset }]) => ({ ticker, description: `${asset?.symbol || ticker}`, type: 'index' })),
       getSymbolInfo: async (ticker) => ({ ticker, description: `${sourceFor(ticker)?.asset?.symbol || ticker}`, timezone: sourceFor(ticker)?.sourceData?.source?.timezone || 'UTC', session: sourceFor(ticker)?.sourceData?.source?.session || undefined, mintick: 10 ** -(sourceFor(ticker)?.asset?.decimals ?? 2), volume: sourceFor(ticker)?.bars?.some(b=>Number.isFinite(b.volume)&&b.volume>0)||false, ohlc: true }),
     };
+    const interaction=initializeAnimationSettings(this.pendingNativeState);
     this.workspace = new globalThis.Vela.VelaWorkspace(container, {
       layout: false,
       data: this.bars,
@@ -170,7 +171,7 @@ export class ChartSurface {
       theme: getChartTheme(),
       locale: 'zh-Hans',
       nativeBackend: 'auto',
-      animations: false,
+      animations: animationOptions(interaction),
       upColor: getChartTheme().upColor, downColor: getChartTheme().downColor,
       priceStyle: 'candles',
       volume: true,
@@ -187,6 +188,8 @@ export class ChartSurface {
       timeframes: [velaTimeframe(this.options.timeframe)],
     });
     const chart = this.chart;
+    this.interactionBinding=bindChartInteraction(chart,{shouldCapture:()=>this.initialReady&&!this.suppress&&!this.restoringState&&!this.destroyed,onError:message=>this.options.onSettingsError?.(message)});
+    this.unsubs.push(()=>this.interactionBinding.destroy());
     this.applyInteractionSettings();
     this.analysisTools=globalThis.VelaAnalysis?.installAnalysisData?.(chart,{element:container,source:()=>this.analysisSource(),loadBars:async request=>{
       const response=await this.options.loadBars?.(this.options.asset.id,request.preferredTimeframe,{from:request.from,to:request.to,limit:request.maxBars});
@@ -568,9 +571,10 @@ export class ChartSurface {
     this.suppress = true;
     this.restoringState = true;
     try {
+      initializeAnimationSettings(saved);
       // Keep the outer card's identity/data authoritative and guarantee an
       // in-place restore, preserving all subscribed chart references.
-      this.workspace.applyState({ ...velaClone(state), layout: current.layout, activeCellId: cell.id, charts: [{ ...velaClone(state.charts[0]), id: cell.id, symbol: this.symbol(), provider: 'live', timeframe: velaTimeframe(this.options.timeframe), bars: cell.bars }] });
+      this.workspace.applyState({ ...velaClone(state), layout: current.layout, activeCellId: cell.id, charts: [{ ...velaClone(state.charts[0]), rendererConfig:withGlobalAnimations(velaClone(state.charts[0].rendererConfig||{})), id: cell.id, symbol: this.symbol(), provider: 'live', timeframe: velaTimeframe(this.options.timeframe), bars: cell.bars }] });
       this.restoreIndicatorLedger(state.charts[0].indicators);
       const handles = this.chart.indicators();
       const desiredComparisons = (this.options.comparisons || []).map((item) => this.symbol(item.asset));
@@ -600,7 +604,7 @@ export class ChartSurface {
       this.restoringState = false;
     }
   }
-  applyInteractionSettings() { applyChartInteraction(this.chart); }
+  applyInteractionSettings() { if(this.interactionBinding)this.interactionBinding.apply();else applyChartInteraction(this.chart); }
   applyTheme() {
     if(this.destroyed)return;
     const theme=getChartTheme();

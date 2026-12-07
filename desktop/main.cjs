@@ -77,6 +77,7 @@ async function runSelfTest(){if(testing)return;testing=true;try{
   const denied=await fetch(`${backendOrigin}/api/health`);report.checks.privateBackend=denied.status===403;
   report.checks.windowMaximized=mainWindow.isMaximized();report.checks.windowNotFullscreen=!mainWindow.isFullScreen();
   if(!report.checks.windowMaximized||!report.checks.windowNotFullscreen)throw Error('启动窗口未处于最大化普通窗口状态');
+  report.checks.settingsNavigation=await require('./self-test.cjs').checkSettingsNavigation(mainWindow);
   report.checks.upgradeStorage=await require('./self-test.cjs').checkUpgradeStorage(mainWindow);
   mainWindow.webContents.session.flushStorageData();
 }catch(error){report.errors.push(error.message);}finally{report.finished=true;await writeReport();app.quit();}}

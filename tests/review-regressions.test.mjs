@@ -8,7 +8,7 @@ import {fetchAlpaca} from '../market-data/alpaca.mjs';
 import {setGlobalRefreshSeconds,effectiveRefreshSeconds} from '../prototype/refresh-policy.js';
 test('interaction bounds and runtime renderer configuration honor selected zoom behavior',()=>{
  for(const invalid of[null,NaN,Infinity,-1,100])assert.equal(normalizeInteraction({zoomStep:invalid}).zoomStep,11.6);
- const input={},calls=[];applyChartInteraction({renderer:{renderer:{input},set:(...args)=>calls.push(args)}},{zoomStep:25,zoomAnchor:'right',smoothZoom:false});
+ const input={},calls=[];applyChartInteraction({renderer:{renderer:{input},get:key=>key==='animZoom'?70:undefined,set:(...args)=>calls.push(args)}},{zoomStep:25,zoomAnchor:'right',smoothZoom:false});
  assert(Math.abs(Math.exp(input.guanlanWheelZoomK*100)-1.25)<1e-10);assert.deepEqual(calls,[['zoomAnchor','right'],['animZoom',false]]);assert(Math.exp(zoomCoefficient(5)*100)<1.051);
 });
 test('retired 10m workspace migrates charts without discarding drawings, indicators or notes',()=>{

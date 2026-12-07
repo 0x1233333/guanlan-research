@@ -1,4 +1,12 @@
 /* Host layout only. Vela's native chart/drawing controls supply their own styles. */
+/* Vela's controls are layered, while the host button reset is not. Restore
+   state fills here so a hovered item cannot erase the selected indication. */
+:is(.vela-sd-tab,.vela-sd-itab,.vela-sd-toc-btn){color:var(--vela-fg-muted);background:transparent}
+:is(.vela-sd-tab,.vela-sd-itab,.vela-sd-toc-btn):hover{background:var(--vela-hover);color:var(--vela-fg-bright)}
+:is(.vela-sd-tab,.vela-sd-itab,.vela-sd-toc-btn).on{background:var(--vela-hover-strong);color:var(--vela-fg-bright);box-shadow:inset 3px 0 0 var(--vela-fg-bright)}
+:is(.vela-sd-tab,.vela-sd-itab,.vela-sd-toc-btn):focus-visible{outline:2px solid var(--vela-focus);outline-offset:-2px}
+.vela-select-item:not([data-disabled]):is(:hover,[data-highlighted]){background:var(--vela-hover);color:var(--vela-fg-bright)}
+.vela-select-item[data-checked]:not([data-disabled]){background:var(--vela-hover-strong);color:var(--vela-fg-bright);box-shadow:inset 3px 0 0 var(--vela-fg-bright)}
 .chart-surface{min-width:0;overflow:visible;isolation:isolate;margin:0;min-height:0}
 .chart-surface>div{height:100%;min-height:0}
 .chart-card-head{padding:6px 9px 2px;gap:6px}.chart-quote{padding:0 9px 3px}.chart-quote strong{font-size:16px}

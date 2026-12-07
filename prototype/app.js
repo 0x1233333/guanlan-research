@@ -1023,6 +1023,7 @@ function renderCharts(){
       onCrosshair:(x,point)=>{const t=point?.time??null;if(t==null)chartHoverTime.delete(index);else chartHoverTime.set(index,t);updateChartOHLCV(index,t);if(state.sync)chartInstances.forEach((other,i)=>{if(i!==index){if(t==null)chartHoverTime.delete(i);else chartHoverTime.set(i,t);updateChartOHLCV(i,t);if(other.setCrosshairTime&&t!=null)other.setCrosshairTime(t);else if(x===null)other.setCrosshair(null);else other.setCrosshair(x);}});},
       onDrawing:()=>{saveNative(instance.getNativeState(),{notify:false});const document=instance.getDrawings();state.drawings[key]=document;if(personalSync&&!applyingShared){void personalSync.setDrawings(scope,document,{previous:instance.syncDocument,baseRevs:instance.syncRevs}).catch(e=>toast(e.message));instance.syncDocument=structuredClone(document);sharedPending=true;if(!pointerBusy)queueMicrotask(applyShared);}dirty();},
       onStateChange:saveNative,
+      onSettingsError:toast,
       onComparisonChange:()=>{if(workspaceName===state.workspace)updateComparisonStatus(index,c);},
       onViewportChange:()=>{if(workspaceName===state.workspace){maybeLoadHistory(index,instance,c);if(index===state.active)updateRangeControls(true);updateComparisonStatus(index,c);}},
       onReady:()=>{instance.syncDocument=instance.getDrawings();instance.syncRevs=personalSync?.revisions(scope);installChartAlerts(instance,c);installRangeAI(instance,c);installTVPriceAxisAlert(instance,index);},
@@ -1362,9 +1363,12 @@ function openSettings(section='appearance'){
   const mount=tab=>{
     settingsCleanup();settingsCleanup=()=>{};
     $$('#utility-content [data-settings-tab]').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.settingsTab===tab)));
-    const container=$('#settings-section');
+    // AI settings attach a ShadowRoot. Reusing that host hides every later
+    // light-DOM panel behind the now-empty shadow tree; give each tab a host.
+    const previous=$('#settings-section'),container=document.createElement('div');
+    container.id='settings-section';container.className='settings-section';previous.replaceWith(container);
     if(tab==='appearance')mountThemeSettings(container,themeController);
-    else if(tab==='interaction')mountInteractionSettings(container,{onChange:()=>{chartInstances.forEach(chart=>chart.applyInteractionSettings());renderWatchTabs();}});
+    else if(tab==='interaction'){const mounted=mountInteractionSettings(container,{onChange:()=>{chartInstances.forEach(chart=>chart.applyInteractionSettings());renderWatchTabs();}});settingsCleanup=()=>mounted.destroy();}
     else if(tab==='sync'){if(personalSync){const mounted=mountSyncSettings(container,personalSync);settingsCleanup=()=>mounted.destroy();}else container.textContent='本地存储尚未就绪';}
     else if(tab==='workspace')container.innerHTML=`<p class="settings-hint">绘图与笔记保存在本机 IndexedDB，可在“个人同步”中连接服务器。面板布局保留在此设备。</p><div class="utility-actions"><button class="secondary-button" id="reset-layout">恢复默认图表布局</button><button class="primary-button" id="settings-save">保存工作区</button></div>`;
     else if(tab==='data'){const mounted=mountDataSourceSettings(container,{onChanged:catalog=>{applyMarketCatalog(catalog);invalidateMarketData();renderCharts();void refreshWatchlist();},onError:error=>toast(error.message)});settingsCleanup=()=>mounted.destroy();}

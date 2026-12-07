@@ -25,7 +25,7 @@
 .symbol-search-label{flex:1;min-width:0}.symbol-search-label b,.symbol-search-label small{overflow-wrap:anywhere}
 .symbol-search-provider{flex:none;font-size:10px;color:var(--mint);margin-left:auto}
 .symbol-result:focus-visible{outline:1px solid var(--mint);outline-offset:-2px;background:var(--raised)}
-.symbol-result:disabled{opacity:.6;cursor:wait}.symbol-search-retry{margin:0 25px 10px}
+.symbol-result:disabled{opacity:.6;cursor:default}.symbol-search-retry{margin:0 25px 10px}
 .symbol-manual{margin:10px 25px 15px;border-top:1px solid var(--line);padding-top:10px;font-size:12px;color:var(--muted)}
 .symbol-manual summary{cursor:pointer}.symbol-manual .symbol-code-entry{padding:12px 0}
 @media(max-width:520px){.symbol-search-filters{padding:0 20px}.symbol-search-provider{max-width:80px}.symbol-search-panel [data-search-results]{max-height:35vh}}
