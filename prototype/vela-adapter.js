@@ -342,6 +342,51 @@ export class ChartSurface {
     this.sources.set(this.symbol().slice(5).toLowerCase(), { asset: this.options.asset, bars: this.bars, sourceData: this.options.sourceData });
     this.pushLiveBar(vBar);
   }
+  getPlotElement() {
+    return this.chart?.renderer?.renderer?.plot || this.container.querySelector('.vela-cell canvas')?.parentElement || this.container;
+  }
+  getBarX(timeSec) {
+    if (!velaFinite(timeSec)) return null;
+    const x = this.chart?.renderer?.renderer?.coords?.timeToX?.(Number(timeSec) * 1000);
+    return Number.isFinite(x) ? x : null;
+  }
+  ensureBarVisible(timeSec) {
+    const renderer = this.chart?.renderer?.renderer;
+    const coords = renderer?.coords;
+    if (!renderer?.applyViewport || !coords?.timeToX || !velaFinite(timeSec)) return;
+    const x = coords.timeToX(Number(timeSec) * 1000);
+    const vp = this.captureViewport();
+    if (!vp || !Number.isFinite(vp.barSpacing)) return;
+    if (!Number.isFinite(x) || x > (coords.width || 0) - 18 || x < 0) {
+      renderer.applyViewport({ barSpacing: vp.barSpacing, rightOffset: 8 });
+    }
+  }
+  async setReplayBars(bars, { rightOffset } = {}) {
+    if (this.destroyed || !Array.isArray(bars) || !bars.length) return false;
+    const vp = this.captureViewport();
+    const ledger = this.getNativeState().workspace?.charts?.[0]?.indicators;
+    this.options = { ...this.options, bars };
+    this.refreshSources();
+    const token = ++this.loadToken;
+    const pending = this.readyPromise;
+    this.readyPromise = Promise.resolve(pending).then(() => {
+      if (this.destroyed || token !== this.loadToken) return;
+      return this.chart.setMarket({ symbol: this.symbol(), timeframe: velaTimeframe(this.options.timeframe), data: this.bars });
+    }).then(() => {
+      if (this.destroyed || token !== this.loadToken) return;
+      this.restoreIndicatorLedger(ledger);
+      this.applyStudies();
+      const renderer = this.chart.renderer?.renderer;
+      const spacing = Number.isFinite(vp?.barSpacing) && vp.barSpacing > 0 ? vp.barSpacing : 8;
+      const offset = Number.isFinite(rightOffset) ? rightOffset : (Number.isFinite(vp?.rightOffset) ? vp.rightOffset : 8);
+      if (renderer?.applyViewport) renderer.applyViewport({ barSpacing: spacing, rightOffset: offset });
+      else this.setVisibleBars('all');
+      this.syncComparisonScale();
+      this.notifyComparison();
+    });
+    await this.readyPromise;
+    return !this.destroyed && token === this.loadToken;
+  }
 
   applyDrawingOptions(patch) {
     const drawings = this.chart.drawings;
