@@ -428,6 +428,34 @@ body.tv-mobile dialog.modal{width:100vw!important;max-width:100vw!important;max-
 .timeframe-menu button.active small{color:inherit}
 .timeframe-menu button.unavailable>span{color:var(--muted)}
 @media(max-width:800px){.timeframe-menu button{min-height:40px}}
+.watch-header-picker{display:inline-flex;align-items:center;gap:4px;padding:3px 6px 3px 2px;margin-left:-2px;border-radius:6px;font:700 14px/1.2 var(--font);color:var(--text);background:transparent;border:0;cursor:pointer}
+.watch-header-picker:hover{background:var(--raised);color:var(--text)}
+.watch-header-caret{width:12px!important;height:12px!important;color:var(--muted);flex:none}
+body:not(.tv-mobile) .watchlist-tabs{display:flex;flex-wrap:wrap;gap:5px;padding:2px 12px 6px;overflow-x:hidden;overflow-y:auto;max-height:76px}
+#watchlist-tabs button{touch-action:pan-x}
+.watchlist-tabs .watch-tab-circle{width:20px;height:20px;min-width:20px;padding:0!important;border-radius:50%!important;display:inline-flex;align-items:center;justify-content:center;font:500 10.5px/1 var(--font);border:1px solid #e0e3eb;background:#ffffff;color:#131722;flex:none;transition:background-color .14s,color .14s,box-shadow .14s,border-color .14s}
+.watchlist-tabs .watch-tab-circle.is-two{font-size:8.5px;font-weight:600;letter-spacing:-.4px}
+:root[data-theme="dark"] .watchlist-tabs .watch-tab-circle{background:var(--surface);border-color:var(--line);color:var(--text)}
+.watchlist-tabs .watch-tab-circle:hover:not(.active){background:var(--bg);color:#131722;border-color:#d1d4dc;box-shadow:0 0 0 2.5px rgba(19,23,34,.08)}
+:root[data-theme="dark"] .watchlist-tabs .watch-tab-circle:hover:not(.active){background:var(--raised);color:var(--text);border-color:var(--line);box-shadow:0 0 0 2.5px rgba(255,255,255,.08)}
+.watchlist-tabs .watch-tab-circle.active{background:#131722!important;color:#ffffff!important;border-color:#131722!important;box-shadow:none}
+:root[data-theme="dark"] .watchlist-tabs .watch-tab-circle.active{background:#f0f3fa!important;color:#131722!important;border-color:#f0f3fa!important}
+.watchlist-tabs .watchlist-tab-add.watch-tab-circle{border-style:dashed;color:var(--muted)}
+.watch-tab-tip{position:fixed;z-index:260;pointer-events:none;padding:6px 11px;border-radius:6px;background:#1e222d;color:#ffffff;font:500 13px/1.2 var(--font);white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.28);transform:translate(-50%,-100%)}
+.watch-tab-tip::after{content:'';position:absolute;left:50%;top:100%;transform:translateX(-50%);border:5px solid transparent;border-top-color:#1e222d}
+.watch-hdr-row{display:flex;align-items:center;gap:2px}
+.watch-hdr-row button[data-select-watch-tab]{flex:1;min-width:0}
+.watch-hdr-main{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.watch-hdr-dot{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:10px;font-weight:600;border:1px solid var(--line);color:var(--text);flex:none}
+.watch-hdr-dot.active{background:#131722;color:#fff;border-color:#131722}
+:root[data-theme="dark"] .watch-hdr-dot.active{background:#f0f3fa;color:#131722;border-color:#f0f3fa}
+.watch-hdr-del{width:24px!important;height:24px;padding:0!important;justify-content:center!important;color:var(--muted);flex:none;border-radius:4px}
+.watch-hdr-del:hover{color:var(--red)!important;background:color-mix(in srgb,var(--red) 14%,transparent)!important}
+body.tv-mobile .watchlist-tabs{display:flex!important;flex-wrap:nowrap!important;gap:6px!important;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;touch-action:pan-x!important;overscroll-behavior-x:contain;padding:6px 12px!important}
+body.tv-mobile #watchlist-tabs button{touch-action:pan-x!important}
+body.tv-mobile .watchlist-tabs .watch-tab-circle{width:28px!important;height:28px!important;min-width:28px!important;padding:0!important;border-radius:50%!important;font-size:12px!important}
+body.tv-mobile .watchlist-tabs .watch-tab-circle.is-two{font-size:10px!important}
+@media(max-width:800px),(pointer:coarse){body:not(.tv-mobile) .watchlist-tabs{display:flex!important;flex-wrap:nowrap!important;gap:6px!important;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;touch-action:pan-x!important;overscroll-behavior-x:contain;padding:6px 12px!important}#watchlist-tabs button{touch-action:pan-x!important}.watchlist-tabs .watch-tab-circle{width:28px!important;height:28px!important;min-width:28px!important;font-size:12px!important}.watchlist-tabs .watch-tab-circle.is-two{font-size:10px!important}}
 </style>
   <style>.wl-managed.app-shell{grid-template-columns:var(--wl-nav-width,174px) minmax(0,1fr);min-height:0}
 .wl-managed .terminal{grid-column:2;grid-row:1;min-height:0}
@@ -653,7 +681,7 @@ body.tv-mobile dialog.modal{width:100vw!important;max-width:100vw!important;max-
           <section class="bottom-panel" aria-label="研究面板"><header class="bottom-tabs"><button class="active" data-bottom="notes"><span data-icon="book"></span>研究笔记 <span id="notes-tab-count">0</span></button><button data-bottom="sources"><span data-icon="database"></span>数据来源</button><button class="collapse-panel icon-button" id="toggle-bottom" aria-label="收起观察面板" data-icon="chevron"></button></header><div id="bottom-content"></div></section>
         </section>
         <aside class="research-sidebar" id="research-sidebar" aria-label="市场列表和 AI 投研">
-          <section class="watchlist"><header><div class="section-title">市场列表 <span id="watch-count">8</span></div><button class="icon-button" id="watch-add" aria-label="选择品种" data-icon="plus"></button></header><div class="watchlist-tabs" id="watchlist-tabs" role="tablist" aria-label="自选分组"></div><div class="watchlist-labels"><span>商品</span><span>最新价</span><span>涨跌%</span></div><div id="watchlist-rows"></div><div class="watch-detail-resizer" id="watch-detail-resizer" role="separator" aria-orientation="horizontal" aria-label="调节品种详情高度" title="上下拖动调节高度 · 双击恢复默认"></div><section class="watch-detail" id="watch-detail-card" aria-label="当前品种详情"></section><div class="watchlist-foot"><span class="status-dot"></span><span>等待真实行情</span><button id="view-all-markets">选择品种 <span data-icon="expand"></span></button></div></section>
+          <section class="watchlist"><header><div class="section-title"><button type="button" class="watch-header-picker" id="watch-header-picker" data-watch-header-picker="1" title="点击切换或管理市场列表"><span id="watch-header-name">市场列表</span><span class="watch-header-caret" data-icon="chevron"></span></button> <span id="watch-count">8</span></div><button class="icon-button" id="watch-add" aria-label="选择品种" data-icon="plus"></button></header><div class="watchlist-tabs" id="watchlist-tabs" role="tablist" aria-label="自选分组"></div><div class="watchlist-labels"><span>商品</span><span>最新价</span><span>涨跌%</span></div><div id="watchlist-rows"></div><div class="watch-detail-resizer" id="watch-detail-resizer" role="separator" aria-orientation="horizontal" aria-label="调节品种详情高度" title="上下拖动调节高度 · 双击恢复默认"></div><section class="watch-detail" id="watch-detail-card" aria-label="当前品种详情"></section><div class="watchlist-foot"><span class="status-dot"></span><span>等待真实行情</span><button id="view-all-markets">选择品种 <span data-icon="expand"></span></button></div></section>
           <section class="ai-panel"><header><div class="section-title"><span class="ai-symbol" data-icon="spark"></span>研究</div><button class="icon-button" id="clear-research" aria-label="清除统计结果" title="清除统计结果" data-icon="refresh"></button></header><div class="ai-context"><span data-icon="layers"></span><span id="ai-context-label">基于当前 4 个市场 · 1H</span><span class="context-dot"></span></div><div class="research-tabs" role="tablist" aria-label="研究方式"><button data-research-tab="ai" role="tab" aria-selected="true">AI 投研</button><button data-research-tab="statistics" role="tab" aria-selected="false">行情统计</button></div><div id="ai-live-panel"></div><div id="ai-statistics-panel" hidden><div class="ai-scroll" id="ai-output"><div class="ai-welcome"><div class="prompt-list" id="prompt-list"></div></div></div><form class="ai-compose" id="ai-form"><label for="ai-input" class="sr-only">统计范围</label><textarea id="ai-input" hidden aria-hidden="true"></textarea><div class="compose-footer"><span><span data-icon="paperclip"></span>本地计算</span><button id="send-research" type="submit" aria-label="计算工作区统计"><span data-icon="spark"></span>计算统计</button></div></form></div></section>
         </aside>
       </div>
@@ -10520,6 +10548,15 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     }
   })();
   var watchPriceTicks = /* @__PURE__ */ new Map();
+  var WATCH_HIDDEN_GROUPS_KEY = "research.terminal.watchHiddenGroups.v1";
+  var hiddenWatchGroups = (() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(WATCH_HIDDEN_GROUPS_KEY) || "[]");
+      return new Set(Array.isArray(v) ? v.map((x) => String(x)) : []);
+    } catch {
+      return /* @__PURE__ */ new Set();
+    }
+  })();
   var builtinWatchGroups = () => [...new Set(ASSETS.map((a) => a.market).filter(Boolean))];
   var customWatchGroups = (() => {
     try {
@@ -10544,11 +10581,13 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       return false;
     }
   })();
-  var allWatchGroups = () => [.../* @__PURE__ */ new Set([...builtinWatchGroups(), "\u81EA\u9009", ...customWatchGroups])];
+  var allRawWatchGroups = () => [.../* @__PURE__ */ new Set([...builtinWatchGroups(), "\u81EA\u9009", ...customWatchGroups])];
+  var allWatchGroups = () => allRawWatchGroups().filter((g) => !hiddenWatchGroups.has(g));
   var watchGroup = (() => {
     try {
       const v = localStorage.getItem(WATCH_GROUP_KEY);
-      return allWatchGroups().includes(v) || v === "all" ? v : "all";
+      const vis = [...allWatchGroups(), ...hiddenWatchGroups.has("all") ? [] : ["all"]];
+      return vis.includes(v) ? v : hiddenWatchGroups.has("all") ? vis[0] || "all" : "all";
     } catch {
       return "all";
     }
@@ -10678,7 +10717,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
   var lastAppliedWatchlistRev = -1;
   var watchlistSyncTimer = null;
   function buildWatchlistPayload() {
-    return { updatedAt: Date.now(), customWatchGroups: [...customWatchGroups], watchAssetGroup: { ...watchAssetGroup }, watchOrder: { ...watchOrder }, watchGroupOrder: [...watchGroupOrder], hiddenWatchIds: [...hiddenWatchIds], savedAssets: getSavedAssets() };
+    return { updatedAt: Date.now(), customWatchGroups: [...customWatchGroups], watchAssetGroup: { ...watchAssetGroup }, watchOrder: { ...watchOrder }, watchGroupOrder: [...watchGroupOrder], hiddenWatchIds: [...hiddenWatchIds], hiddenWatchGroups: [...hiddenWatchGroups], savedAssets: getSavedAssets() };
   }
   function scheduleSyncWatchlist() {
     if (applyingShared || !personalSync) return;
@@ -10734,7 +10773,15 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
         } catch {
         }
       }
-      if (!allWatchGroups().includes(watchGroup) && watchGroup !== "all") watchGroup = "all";
+      if (Array.isArray(v.hiddenWatchGroups)) {
+        hiddenWatchGroups = new Set(v.hiddenWatchGroups.map((x) => String(x)));
+        try {
+          localStorage.setItem(WATCH_HIDDEN_GROUPS_KEY, JSON.stringify([...hiddenWatchGroups]));
+        } catch {
+        }
+      }
+      const vis = orderedWatchTabKeys();
+      if (!vis.includes(watchGroup)) watchGroup = vis[0] || "all";
     } finally {
       applyingShared = prev;
     }
@@ -10757,10 +10804,11 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     if (!applyingShared) scheduleSyncWatchlist();
   }
   function orderedWatchTabKeys() {
-    const base = [...allWatchGroups(), "all"];
-    if (!watchGroupOrder.length) return base;
+    const base = [...allWatchGroups(), ...hiddenWatchGroups.has("all") ? [] : ["all"]];
+    const list = base.length ? base : ["all"];
+    if (!watchGroupOrder.length) return list;
     const rank = new Map(watchGroupOrder.map((k, i) => [k, i]));
-    return [...base].sort((a, b) => (rank.has(a) ? rank.get(a) : 1e9) - (rank.has(b) ? rank.get(b) : 1e9));
+    return [...list].sort((a, b) => (rank.has(a) ? rank.get(a) : 1e9) - (rank.has(b) ? rank.get(b) : 1e9));
   }
   function saveCustomWatchGroups() {
     try {
@@ -10779,6 +10827,13 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
   function saveHiddenWatchIds() {
     try {
       localStorage.setItem(WATCH_HIDDEN_KEY, JSON.stringify([...hiddenWatchIds]));
+    } catch {
+    }
+    if (!applyingShared) scheduleSyncWatchlist();
+  }
+  function saveHiddenWatchGroups() {
+    try {
+      localStorage.setItem(WATCH_HIDDEN_GROUPS_KEY, JSON.stringify([...hiddenWatchGroups]));
     } catch {
     }
     if (!applyingShared) scheduleSyncWatchlist();
@@ -10909,19 +10964,26 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       const name = String(raw || "").trim();
       if (!name) return { error: "\u8BF7\u8F93\u5165\u5206\u7EC4\u540D\u79F0" };
       if (name.length > 16) return { error: "\u5206\u7EC4\u540D\u79F0\u8BF7\u63A7\u5236\u5728 16 \u4E2A\u5B57\u7B26\u4EE5\u5185" };
-      if (name === "all" || name === "\u5168\u90E8") return { error: "\u4E0D\u80FD\u4F7F\u7528\u4FDD\u7559\u540D\u79F0" };
-      if (name !== exclude && allWatchGroups().includes(name)) return { error: `\u5206\u7EC4\u300C${name}\u300D\u5DF2\u5B58\u5728` };
+      if (name === "all" || name === "\u5168\u90E8") {
+        if (!exclude && hiddenWatchGroups.has("all")) return { restore: "all" };
+        return { error: "\u4E0D\u80FD\u4F7F\u7528\u4FDD\u7559\u540D\u79F0" };
+      }
+      if (!exclude && hiddenWatchGroups.has(name)) return { restore: name };
+      if (name !== exclude && allRawWatchGroups().includes(name)) return { error: `\u5206\u7EC4\u300C${name}\u300D\u5DF2\u5B58\u5728` };
       return { name };
     };
     const renderMgrList = () => {
-      if (!customWatchGroups.length) {
-        listEl.innerHTML = '<div class="no-results">\u5C1A\u672A\u521B\u5EFA\u81EA\u5B9A\u4E49\u5206\u7EC4\uFF0C\u53EF\u5728\u4E0A\u65B9\u8F93\u5165\u540D\u79F0\u65B0\u5EFA</div>';
-        return;
-      }
-      listEl.innerHTML = customWatchGroups.map((g) => {
+      let html = customWatchGroups.length ? customWatchGroups.map((g) => {
         const cnt = ASSETS.filter((a) => !a.unavailable && assetGroup(a) === g).length;
         return `<div class="watch-group-mgr-row" data-mgr-group="${escapeHTML(g)}"><strong>${escapeHTML(g)} <span class="muted">(${cnt})</span></strong><button type="button" class="secondary-button" data-rename-group="${escapeHTML(g)}">\u91CD\u547D\u540D</button><button type="button" class="secondary-button" data-delete-group="${escapeHTML(g)}">\u5220\u9664</button></div>`;
-      }).join("");
+      }).join("") : '<div class="no-results">\u5C1A\u672A\u521B\u5EFA\u81EA\u5B9A\u4E49\u5206\u7EC4\uFF0C\u53EF\u5728\u4E0A\u65B9\u8F93\u5165\u540D\u79F0\u65B0\u5EFA</div>';
+      if (hiddenWatchGroups.size) {
+        html += '<div class="watch-group-menu-title" style="margin-top:12px">\u5DF2\u5220\u9664\u7684\u9ED8\u8BA4\u5217\u8868\uFF08\u70B9\u51FB\u6062\u590D\uFF09</div>' + [...hiddenWatchGroups].map((g) => {
+          const label = g === "all" ? "\u5168\u90E8" : g;
+          return `<div class="watch-group-mgr-row" data-mgr-group="${escapeHTML(g)}"><strong>${escapeHTML(label)}</strong><button type="button" class="secondary-button" data-restore-group="${escapeHTML(g)}">\u6062\u590D</button></div>`;
+        }).join("");
+      }
+      listEl.innerHTML = html;
     };
     $("#watch-group-create-form").onsubmit = (e) => {
       e.preventDefault();
@@ -10930,6 +10992,17 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       if (check.error) {
         errEl.textContent = check.error;
         input.focus();
+        return;
+      }
+      if (check.restore) {
+        restoreWatchGroup(check.restore);
+        if (pendingAssetId && check.restore !== "all") {
+          moveAssetToGroup(pendingAssetId, check.restore);
+          closeDialog("utility-dialog");
+          return;
+        }
+        input.value = "";
+        renderMgrList();
         return;
       }
       customWatchGroups.push(check.name);
@@ -10950,7 +11023,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       toast(`\u5DF2\u521B\u5EFA\u5206\u7EC4\u300C${check.name}\u300D`);
     };
     listEl.onclick = (e) => {
-      const ren = e.target.closest("[data-rename-group]"), del = e.target.closest("[data-delete-group]"), cancel = e.target.closest("[data-cancel-rename]"), save = e.target.closest("[data-save-rename]");
+      const ren = e.target.closest("[data-rename-group]"), del = e.target.closest("[data-delete-group]"), rest = e.target.closest("[data-restore-group]"), cancel = e.target.closest("[data-cancel-rename]"), save = e.target.closest("[data-save-rename]");
       if (ren) {
         const oldName = ren.dataset.renameGroup, row = ren.closest(".watch-group-mgr-row");
         row.innerHTML = `<input class="rename-group-input" maxlength="16" value="${escapeHTML(oldName)}"/><button type="button" class="primary-button" data-save-rename="${escapeHTML(oldName)}">\u4FDD\u5B58</button><button type="button" class="secondary-button" data-cancel-rename="1">\u53D6\u6D88</button>`;
@@ -10992,42 +11065,196 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
         renderMgrList();
         return;
       }
-      if (del) {
-        const grp = del.dataset.deleteGroup;
-        customWatchGroups = customWatchGroups.filter((x) => x !== grp);
-        saveCustomWatchGroups();
-        for (const k of Object.keys(watchAssetGroup)) if (watchAssetGroup[k] === grp) watchAssetGroup[k] = "\u81EA\u9009";
-        saveWatchAssetGroups();
-        if (Object.prototype.hasOwnProperty.call(watchOrder, grp)) {
-          delete watchOrder[grp];
-          try {
-            localStorage.setItem(WATCH_ORDER_KEY, JSON.stringify(watchOrder));
-          } catch {
-          }
-        }
-        if (watchGroupOrder.includes(grp)) saveWatchGroupOrder(watchGroupOrder.filter((x) => x !== grp));
-        if (watchGroup === grp) {
-          watchGroup = "\u81EA\u9009";
-          try {
-            localStorage.setItem(WATCH_GROUP_KEY, watchGroup);
-          } catch {
-          }
-        }
+      if (rest) {
+        restoreWatchGroup(rest.dataset.restoreGroup);
         renderMgrList();
-        renderWatchlist();
-        toast(`\u5DF2\u5220\u9664\u5206\u7EC4\u300C${grp}\u300D\uFF0C\u7EC4\u5185\u54C1\u79CD\u5DF2\u79FB\u56DE\u300C\u81EA\u9009\u300D`);
+        return;
+      }
+      if (del) {
+        deleteWatchGroup(del.dataset.deleteGroup);
+        renderMgrList();
       }
     };
     renderMgrList();
     setTimeout(() => input.focus(), 20);
   }
+  function watchTabGlyph(key2, keys) {
+    if (key2 === "all") return "\u5168";
+    const s = String(key2 || "").trim();
+    if (!s) return "?";
+    const ch = [...s][0];
+    const up = ch.toUpperCase();
+    if (/^[A-Za-z0-9]+$/.test(s) && s.length >= 2) {
+      const clash = keys.some((k) => k !== key2 && k !== "all" && [...String(k || "").trim()][0]?.toUpperCase() === up);
+      if (clash) return s.slice(0, 2).toUpperCase();
+    }
+    return up;
+  }
+  var watchTabTipEl = null;
+  function hideWatchTabTip() {
+    if (watchTabTipEl) watchTabTipEl.hidden = true;
+  }
+  function showWatchTabTip(btn) {
+    const label = btn?.dataset?.tabLabel;
+    if (!label || draggingTabKey || draggingWatchId) return;
+    if (!watchTabTipEl) {
+      watchTabTipEl = document.createElement("div");
+      watchTabTipEl.className = "watch-tab-tip";
+      watchTabTipEl.hidden = true;
+      document.body.appendChild(watchTabTipEl);
+    }
+    watchTabTipEl.textContent = label;
+    watchTabTipEl.hidden = false;
+    const r = btn.getBoundingClientRect(), w = watchTabTipEl.offsetWidth || 48;
+    const left = Math.max(w / 2 + 8, Math.min(window.innerWidth - w / 2 - 8, r.left + r.width / 2));
+    watchTabTipEl.style.left = `${Math.round(left)}px`;
+    watchTabTipEl.style.top = `${Math.round(Math.max(36, r.top - 8))}px`;
+  }
+  function deleteWatchGroup(grp) {
+    const keys = orderedWatchTabKeys();
+    if (!keys.includes(grp)) return false;
+    if (keys.length <= 1) {
+      toast("\u81F3\u5C11\u4FDD\u7559\u4E00\u4E2A\u5E02\u573A\u5217\u8868");
+      return false;
+    }
+    const label = grp === "all" ? "\u5168\u90E8" : grp;
+    if (customWatchGroups.includes(grp)) {
+      customWatchGroups = customWatchGroups.filter((x) => x !== grp);
+      saveCustomWatchGroups();
+      const fallback = allWatchGroups().includes("\u81EA\u9009") ? "\u81EA\u9009" : allWatchGroups()[0] || "\u81EA\u9009";
+      for (const k of Object.keys(watchAssetGroup)) if (watchAssetGroup[k] === grp) watchAssetGroup[k] = fallback;
+      saveWatchAssetGroups();
+      if (Object.prototype.hasOwnProperty.call(watchOrder, grp)) {
+        delete watchOrder[grp];
+        try {
+          localStorage.setItem(WATCH_ORDER_KEY, JSON.stringify(watchOrder));
+        } catch {
+        }
+      }
+      if (watchGroupOrder.includes(grp)) saveWatchGroupOrder(watchGroupOrder.filter((x) => x !== grp));
+      if (watchGroup === grp) {
+        watchGroup = orderedWatchTabKeys()[0] || "all";
+        try {
+          localStorage.setItem(WATCH_GROUP_KEY, watchGroup);
+        } catch {
+        }
+      }
+      renderWatchlist();
+      toast(`\u5DF2\u5220\u9664\u5217\u8868\u300C${label}\u300D\uFF0C\u7EC4\u5185\u54C1\u79CD\u5DF2\u79FB\u81F3\u300C${fallback}\u300D`);
+      return true;
+    }
+    hiddenWatchGroups.add(grp);
+    saveHiddenWatchGroups();
+    if (watchGroupOrder.includes(grp)) saveWatchGroupOrder(watchGroupOrder.filter((x) => x !== grp));
+    if (watchGroup === grp) {
+      watchGroup = orderedWatchTabKeys()[0] || "all";
+      try {
+        localStorage.setItem(WATCH_GROUP_KEY, watchGroup);
+      } catch {
+      }
+    }
+    renderWatchlist();
+    toast(`\u5DF2\u5220\u9664\u5217\u8868\u300C${label}\u300D\uFF08\u53EF\u5728\u201C\u65B0\u5EFA\u6216\u7BA1\u7406\u5217\u8868\u201D\u4E2D\u6062\u590D\uFF09`);
+    return true;
+  }
+  function restoreWatchGroup(grp) {
+    if (!hiddenWatchGroups.has(grp)) return false;
+    hiddenWatchGroups.delete(grp);
+    saveHiddenWatchGroups();
+    watchGroup = grp;
+    try {
+      localStorage.setItem(WATCH_GROUP_KEY, watchGroup);
+    } catch {
+    }
+    renderWatchlist();
+    toast(`\u5DF2\u6062\u590D\u5217\u8868\u300C${grp === "all" ? "\u5168\u90E8" : grp}\u300D`);
+    return true;
+  }
+  function openWatchTabContextMenu(groupKey, point) {
+    hideWatchTabTip();
+    let menu = $("#watch-group-menu");
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.id = "watch-group-menu";
+      menu.className = "watch-group-menu";
+      menu.hidden = true;
+      menu.setAttribute("role", "menu");
+      document.body.appendChild(menu);
+    }
+    menu.dataset.assetId = "";
+    menu.dataset.menuMode = "tab";
+    const keys = orderedWatchTabKeys();
+    const hasGroup = Boolean(groupKey) && keys.includes(groupKey);
+    const isCustom = hasGroup && customWatchGroups.includes(groupKey);
+    const label = groupKey === "all" ? "\u5168\u90E8" : groupKey;
+    const cnt = hasGroup ? orderedWatchItems(groupKey).length : 0;
+    let html = "";
+    if (hasGroup) {
+      html = `<div class="watch-group-menu-title">\u5217\u8868\u300C${escapeHTML(label)}\u300D\xB7 ${cnt} \u4E2A\u54C1\u79CD</div>`;
+      if (keys.length > 1) html += `<button type="button" class="danger" data-delete-watch-tab="${escapeHTML(groupKey)}"><span>\xD7 \u5220\u9664\u5217\u8868\u300C${escapeHTML(label)}\u300D</span></button>`;
+      if (isCustom) html += `<button type="button" data-rename-watch-tab="${escapeHTML(groupKey)}"><span>\u270E \u91CD\u547D\u540D\u5217\u8868</span></button>`;
+      html += '<div class="watch-group-menu-sep"></div>';
+    } else {
+      html = '<div class="watch-group-menu-title">\u5E02\u573A\u5217\u8868</div>';
+    }
+    html += `<button type="button" data-manage-watch-groups="1"><span>\uFF0B \u65B0\u5EFA\u6216\u7BA1\u7406\u5217\u8868\u2026</span></button>`;
+    menu.innerHTML = html;
+    menu.hidden = false;
+    const mw = menu.offsetWidth || 190, mh = menu.offsetHeight || 160;
+    const px = point?.x ?? window.innerWidth / 2, py = point?.y ?? window.innerHeight / 2;
+    const left = px + mw <= window.innerWidth - 8 ? Math.max(8, px) : Math.max(8, window.innerWidth - mw - 8);
+    const top = py + mh <= window.innerHeight - 8 ? Math.max(8, py) : Math.max(8, py - mh);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
+  function openWatchHeaderMenu(anchorBtn) {
+    hideWatchTabTip();
+    let menu = $("#watch-group-menu");
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.id = "watch-group-menu";
+      menu.className = "watch-group-menu";
+      menu.hidden = true;
+      menu.setAttribute("role", "menu");
+      document.body.appendChild(menu);
+    }
+    if (!menu.hidden && menu.dataset.menuMode === "header") {
+      closeWatchGroupMenu();
+      return;
+    }
+    menu.dataset.assetId = "";
+    menu.dataset.menuMode = "header";
+    const keys = orderedWatchTabKeys();
+    const canDel = keys.length > 1;
+    const rows = keys.map((g) => {
+      const isAll = g === "all", label = isAll ? "\u5168\u90E8" : g, glyph = watchTabGlyph(g, keys), cnt = orderedWatchItems(g).length, act = watchGroup === g;
+      return `<div class="watch-hdr-row"><button type="button" class="${act ? "active" : ""}" data-select-watch-tab="${escapeHTML(g)}"><span class="watch-hdr-main"><i class="watch-hdr-dot${act ? " active" : ""}">${escapeHTML(glyph)}</i><span>${escapeHTML(label)}</span></span><small class="muted">${cnt}${act ? " \u2713" : ""}</small></button>${canDel ? `<button type="button" class="watch-hdr-del" data-delete-watch-tab="${escapeHTML(g)}" title="\u5220\u9664\u5217\u8868\u300C${escapeHTML(label)}\u300D" aria-label="\u5220\u9664\u5217\u8868 ${escapeHTML(label)}">\xD7</button>` : ""}</div>`;
+    }).join("");
+    menu.innerHTML = `<div class="watch-group-menu-title">\u5207\u6362\u6216\u7BA1\u7406\u5E02\u573A\u5217\u8868</div>${rows}<div class="watch-group-menu-sep"></div><button type="button" data-manage-watch-groups="1"><span>\uFF0B \u65B0\u5EFA\u6216\u7BA1\u7406\u5217\u8868\u2026</span></button>`;
+    menu.hidden = false;
+    const r = anchorBtn.getBoundingClientRect(), mw = menu.offsetWidth || 215, mh = menu.offsetHeight || 280;
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8));
+    const top = r.bottom + 4 + mh <= window.innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - mh - 4);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
   function renderWatchTabs() {
     const tabs = $("#watchlist-tabs");
     if (!tabs) return;
-    if (!allWatchGroups().includes(watchGroup) && watchGroup !== "all") {
-      watchGroup = "all";
+    const keys = orderedWatchTabKeys();
+    if (!keys.includes(watchGroup)) {
+      watchGroup = keys[0] || "all";
     }
-    tabs.innerHTML = `${orderedWatchTabKeys().map((g) => g === "all" ? `<button class="${watchGroup === "all" ? "active" : ""}" data-watch-group="all" title="\u70B9\u51FB\u5207\u6362\u5206\u7EC4 \xB7 \u957F\u6309\u62D6\u52A8\u8C03\u6574\u6807\u7B7E\u987A\u5E8F">\u5168\u90E8</button>` : `<button class="${watchGroup === g ? "active" : ""}" data-watch-group="${escapeHTML(g)}" title="\u70B9\u51FB\u5207\u6362\u5206\u7EC4 \xB7 \u957F\u6309\u62D6\u52A8\u8C03\u6574\u6807\u7B7E\u987A\u5E8F">${escapeHTML(g)}</button>`).join("")}<button type="button" class="watchlist-tab-add" data-manage-watch-groups="1" title="\u65B0\u5EFA\u6216\u7BA1\u7406\u81EA\u5B9A\u4E49\u5206\u7EC4">\uFF0B</button>`;
+    const hdrName = $("#watch-header-name");
+    if (hdrName) hdrName.textContent = watchGroup === "all" ? "\u5168\u90E8" : watchGroup;
+    tabs.innerHTML = `${keys.map((g) => {
+      const label = g === "all" ? "\u5168\u90E8" : g;
+      const glyph = watchTabGlyph(g, keys);
+      const two = [...glyph].length >= 2;
+      const act = watchGroup === g;
+      return `<button type="button" class="watch-tab-circle${act ? " active" : ""}${two ? " is-two" : ""}" data-watch-group="${escapeHTML(g)}" data-tab-label="${escapeHTML(label)}" aria-label="${escapeHTML(label)}">${escapeHTML(glyph)}</button>`;
+    }).join("")}<button type="button" class="watchlist-tab-add watch-tab-circle" data-manage-watch-groups="1" data-tab-label="\u65B0\u5EFA\u6216\u7BA1\u7406\u5217\u8868" aria-label="\u65B0\u5EFA\u6216\u7BA1\u7406\u5217\u8868">\uFF0B</button>`;
+    tabs.querySelector("button.active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
   function bindWatchlistDnD() {
     if (watchDndReady) return;
@@ -11166,12 +11393,13 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       }
       closeWatchGroupMenu();
       window.getSelection?.()?.removeAllRanges?.();
+      hideWatchTabTip();
       draggingTabKey = tabPressInfo.key;
       tabPressInfo.btn.classList.add("tab-dragging");
       document.body.classList.add("watch-long-dragging");
       const ghost = document.createElement("div");
       ghost.className = "watch-tab-ghost";
-      ghost.textContent = tabPressInfo.btn.textContent;
+      ghost.textContent = tabPressInfo.btn.dataset.tabLabel || tabPressInfo.btn.textContent;
       Object.assign(ghost.style, { left: `${tabPressInfo.curX - tabPressInfo.offsetX}px`, top: `${tabPressInfo.curY - tabPressInfo.offsetY}px` });
       document.body.appendChild(ghost);
       tabGhost = ghost;
@@ -11182,7 +11410,10 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
         tabPressInfo.curX = e.clientX;
         tabPressInfo.curY = e.clientY;
         if (!draggingTabKey) {
-          if (Math.hypot(e.clientX - tabPressInfo.startX, e.clientY - tabPressInfo.startY) > 10) cleanupDrag();
+          const moved = Math.hypot(e.clientX - tabPressInfo.startX, e.clientY - tabPressInfo.startY);
+          if (tabPressInfo.pointerType === "mouse") {
+            if (moved > 6) startTabLongDrag();
+          } else if (moved > 8) cleanupDrag();
           return;
         }
         if (tabGhost) {
@@ -11301,10 +11532,46 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       const btn = e.target.closest("[data-watch-group]");
       if (!btn) return;
       cleanupDrag();
+      hideWatchTabTip();
       const r = btn.getBoundingClientRect();
-      tabPressInfo = { key: btn.dataset.watchGroup, btn, startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY, offsetX: e.clientX - r.left, offsetY: e.clientY - r.top, rect: r };
+      tabPressInfo = { key: btn.dataset.watchGroup, btn, pointerType: e.pointerType, startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY, offsetX: e.clientX - r.left, offsetY: e.clientY - r.top, rect: r };
       bindWin();
-      tabPressTimer = setTimeout(startTabLongDrag, 200);
+      tabPressTimer = setTimeout(startTabLongDrag, e.pointerType === "mouse" ? 200 : 420);
+    });
+    tabs?.addEventListener("scroll", () => {
+      if (tabPressTimer) {
+        clearTimeout(tabPressTimer);
+        tabPressTimer = null;
+      }
+      if (!draggingTabKey && tabPressInfo) cleanupDrag();
+      hideWatchTabTip();
+    }, { passive: true });
+    tabs?.addEventListener("wheel", (e) => {
+      if (tabs.scrollWidth > tabs.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        tabs.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+    tabs?.addEventListener("pointerover", (e) => {
+      if (e.pointerType === "touch") return;
+      const b = e.target.closest("[data-tab-label]");
+      if (b) showWatchTabTip(b);
+    });
+    tabs?.addEventListener("pointerout", (e) => {
+      const nxt = e.relatedTarget?.closest?.("[data-tab-label]");
+      if (!nxt || !tabs.contains(nxt)) hideWatchTabTip();
+    });
+    tabs?.addEventListener("pointerleave", hideWatchTabTip);
+    tabs?.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (tabPressTimer) {
+        clearTimeout(tabPressTimer);
+        tabPressTimer = null;
+      }
+      cleanupDrag();
+      const btn = e.target.closest("[data-watch-group]");
+      openWatchTabContextMenu(btn?.dataset?.watchGroup || "", { x: e.clientX, y: e.clientY });
     });
     box.addEventListener("scroll", closeWatchGroupMenu, { passive: true });
     box.addEventListener("contextmenu", (e) => {
@@ -11318,7 +11585,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       openWatchGroupMenu(row.dataset.watchId, { x: e.clientX, y: e.clientY }, "full");
     });
     document.addEventListener("contextmenu", (e) => {
-      if (!e.target.closest(".watch-row")) closeWatchGroupMenu();
+      if (!e.target.closest(".watch-row,#watchlist-tabs")) closeWatchGroupMenu();
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") closeWatchGroupMenu();
@@ -12190,7 +12457,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       signal.throwIfAborted();
       if (!dialog.open || target !== activeConfig()) return;
       item = rememberSearchAsset(item);
-      const targetGroup = watchGroup !== "all" && allWatchGroups().includes(watchGroup) ? watchGroup : "\u81EA\u9009";
+      const targetGroup = watchGroup !== "all" && allWatchGroups().includes(watchGroup) ? watchGroup : allWatchGroups().includes("\u81EA\u9009") ? "\u81EA\u9009" : allWatchGroups()[0] || "\u81EA\u9009";
       if (!watchAssetGroup[item.id] || !builtinWatchGroups().includes(item.market) || item.id.startsWith("sym_")) {
         watchAssetGroup[item.id] = targetGroup;
         saveWatchAssetGroups();
@@ -12912,7 +13179,7 @@ ${s.url}`).join("\n")}`)].join("\n\n"), title: result.question.slice(0, 80), sym
       e.stopPropagation();
       return;
     }
-    if (!e.target.closest("#watch-group-menu,[data-move-asset]")) closeWatchGroupMenu();
+    if (!e.target.closest("#watch-group-menu,[data-move-asset],[data-watch-header-picker]")) closeWatchGroupMenu();
     if (!e.target.closest("#chart-tv-menu,[data-chart-more]")) closeChartMoreMenu();
     if (!e.target.closest("#tv-axis-plus-menu,.tv-axis-plus-btn")) closeAxisPlusMenu();
     const b = e.target.closest("button,[data-select-asset]");
@@ -12932,7 +13199,35 @@ ${s.url}`).join("\n")}`)].join("\n\n"), title: result.question.slice(0, 80), sym
       void refreshWatchlist();
       return;
     }
+    if (b.dataset.watchHeaderPicker) {
+      openWatchHeaderMenu(b);
+      return;
+    }
+    if (b.dataset.selectWatchTab) {
+      watchGroup = b.dataset.selectWatchTab;
+      try {
+        localStorage.setItem(WATCH_GROUP_KEY, watchGroup);
+      } catch {
+      }
+      closeWatchGroupMenu();
+      renderWatchlist();
+      void refreshWatchlist();
+      return;
+    }
+    if (b.dataset.deleteWatchTab) {
+      closeWatchGroupMenu();
+      deleteWatchGroup(b.dataset.deleteWatchTab);
+      return;
+    }
+    if (b.dataset.renameWatchTab) {
+      const grp = b.dataset.renameWatchTab;
+      closeWatchGroupMenu();
+      openWatchGroupManager();
+      if (grp) document.querySelector(`#watch-group-mgr-list [data-rename-group="${CSS.escape(grp)}"]`)?.click();
+      return;
+    }
     if (b.dataset.manageWatchGroups) {
+      closeWatchGroupMenu();
       openWatchGroupManager();
       return;
     }

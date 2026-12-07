@@ -120,12 +120,15 @@ let watchDetailHeight=(()=>{try{const v=Number(localStorage.getItem(WATCH_DETAIL
 let watchDetailResizerReady=false;
 let hiddenWatchIds=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_HIDDEN_KEY)||'[]');return new Set(Array.isArray(v)?v.map(x=>String(x)):[]);}catch{return new Set();}})();
 const watchPriceTicks=new Map();
+const WATCH_HIDDEN_GROUPS_KEY='research.terminal.watchHiddenGroups.v1';
+let hiddenWatchGroups=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_HIDDEN_GROUPS_KEY)||'[]');return new Set(Array.isArray(v)?v.map(x=>String(x)):[]);}catch{return new Set();}})();
 const builtinWatchGroups=()=>[...new Set(ASSETS.map(a=>a.market).filter(Boolean))];
 let customWatchGroups=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_CUSTOM_GROUPS_KEY)||'[]');return Array.isArray(v)?[...new Set(v.map(x=>String(x||'').trim()).filter(x=>x&&x!=='自选'&&x!=='all'&&x!=='全部'))]:[];}catch{return [];}})();
 let watchAssetGroup=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_ASSET_GROUP_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}})();
 let watchDetailCollapsed=(()=>{try{return localStorage.getItem(WATCH_DETAIL_COLLAPSED_KEY)==='1';}catch{return false;}})();
-const allWatchGroups=()=>[...new Set([...builtinWatchGroups(),'自选',...customWatchGroups])];
-let watchGroup=(()=>{try{const v=localStorage.getItem(WATCH_GROUP_KEY);return allWatchGroups().includes(v)||v==='all'?v:'all';}catch{return 'all';}})();
+const allRawWatchGroups=()=>[...new Set([...builtinWatchGroups(),'自选',...customWatchGroups])];
+const allWatchGroups=()=>allRawWatchGroups().filter(g=>!hiddenWatchGroups.has(g));
+let watchGroup=(()=>{try{const v=localStorage.getItem(WATCH_GROUP_KEY);const vis=[...allWatchGroups(),...(hiddenWatchGroups.has('all')?[]:['all'])];return vis.includes(v)?v:(hiddenWatchGroups.has('all')?(vis[0]||'all'):'all');}catch{return 'all';}})();
 let watchOrder=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_ORDER_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}})();
 let watchGroupOrder=(()=>{try{const v=JSON.parse(localStorage.getItem(WATCH_GROUP_ORDER_KEY)||'[]');return Array.isArray(v)?v.map(x=>String(x)):[];}catch{return [];}})();
 let draggingWatchId=null, draggingTabKey=null, watchRenderDeferred=false, watchDndReady=false, suppressWatchClickUntil=0;
@@ -165,7 +168,7 @@ async function persist(silent=false){
 function sparkline(asset){const b=(getBars(asset.id,'1d').length?getBars(asset.id,'1d'):getBars(asset.id,'1h')).slice(-28);if(b.length<2)return '';const v=b.map(x=>x.close),lo=Math.min(...v),hi=Math.max(...v);return `<svg class="tile-sparkline" viewBox="0 0 48 22" aria-hidden="true"><path d="${v.map((p,i)=>`${i?'L':'M'}${(i*48/(v.length-1)).toFixed(1)} ${(20-(p-lo)/(hi-lo||1)*18).toFixed(1)}`).join(' ')}" fill="none" stroke="${asset.change>=0?'var(--up)':'var(--red)'}" stroke-width="1.3"/></svg>`;}
 function renderRibbon(){ $('#market-ribbon').innerHTML=['spx','hsi','sh','gold','btc','oil'].map(id=>{const a=assetById(id);return `<button class="market-tile" data-select-asset="${id}" title="切换当前图表为 ${escapeHTML(a.name)}"><div class="tile-top"><span>${escapeHTML(a.name)}</span><span class="tile-code">${escapeHTML(a.symbol)}</span></div><div class="tile-value">${formatPrice(a,a.price)}<span class="tile-change ${tone(a.change)}">${sign(a.change)}</span></div>${sparkline(a)}</button>`;}).join(''); }
 let lastAppliedWatchlistRev=-1, watchlistSyncTimer=null;
-function buildWatchlistPayload(){return {updatedAt:Date.now(),customWatchGroups:[...customWatchGroups],watchAssetGroup:{...watchAssetGroup},watchOrder:{...watchOrder},watchGroupOrder:[...watchGroupOrder],hiddenWatchIds:[...hiddenWatchIds],savedAssets:getSavedAssets()};}
+function buildWatchlistPayload(){return {updatedAt:Date.now(),customWatchGroups:[...customWatchGroups],watchAssetGroup:{...watchAssetGroup},watchOrder:{...watchOrder},watchGroupOrder:[...watchGroupOrder],hiddenWatchIds:[...hiddenWatchIds],hiddenWatchGroups:[...hiddenWatchGroups],savedAssets:getSavedAssets()};}
 function scheduleSyncWatchlist(){if(applyingShared||!personalSync)return;clearTimeout(watchlistSyncTimer);watchlistSyncTimer=setTimeout(()=>{if(applyingShared||!personalSync)return;void personalSync.set({id:'watchlist:state',kind:'watchlist',scope:'watchlist',deleted:false,value:buildWatchlistPayload()}).then(()=>personalSync.sync()).catch(()=>{});},400);}
 function applySyncedWatchlist(){
   if(!personalSync)return false;
@@ -181,16 +184,18 @@ function applySyncedWatchlist(){
     if(v.watchOrder&&typeof v.watchOrder==='object'&&!Array.isArray(v.watchOrder)){watchOrder={...v.watchOrder};try{localStorage.setItem(WATCH_ORDER_KEY,JSON.stringify(watchOrder));}catch{}}
     if(Array.isArray(v.watchGroupOrder)){watchGroupOrder=v.watchGroupOrder.map(x=>String(x));try{localStorage.setItem(WATCH_GROUP_ORDER_KEY,JSON.stringify(watchGroupOrder));}catch{}}
     if(Array.isArray(v.hiddenWatchIds)){hiddenWatchIds=new Set(v.hiddenWatchIds.map(x=>String(x)));try{localStorage.setItem(WATCH_HIDDEN_KEY,JSON.stringify([...hiddenWatchIds]));}catch{}}
-    if(!allWatchGroups().includes(watchGroup)&&watchGroup!=='all')watchGroup='all';
+    if(Array.isArray(v.hiddenWatchGroups)){hiddenWatchGroups=new Set(v.hiddenWatchGroups.map(x=>String(x)));try{localStorage.setItem(WATCH_HIDDEN_GROUPS_KEY,JSON.stringify([...hiddenWatchGroups]));}catch{}}
+    const vis=orderedWatchTabKeys();if(!vis.includes(watchGroup))watchGroup=vis[0]||'all';
   }finally{applyingShared=prev;}
   return true;
 }
 function saveWatchOrder(group,ids){watchOrder[group]=ids;try{localStorage.setItem(WATCH_ORDER_KEY,JSON.stringify(watchOrder));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
 function saveWatchGroupOrder(ids){watchGroupOrder=ids;try{localStorage.setItem(WATCH_GROUP_ORDER_KEY,JSON.stringify(ids));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
-function orderedWatchTabKeys(){const base=[...allWatchGroups(),'all'];if(!watchGroupOrder.length)return base;const rank=new Map(watchGroupOrder.map((k,i)=>[k,i]));return [...base].sort((a,b)=>(rank.has(a)?rank.get(a):1e9)-(rank.has(b)?rank.get(b):1e9));}
+function orderedWatchTabKeys(){const base=[...allWatchGroups(),...(hiddenWatchGroups.has('all')?[]:['all'])];const list=base.length?base:['all'];if(!watchGroupOrder.length)return list;const rank=new Map(watchGroupOrder.map((k,i)=>[k,i]));return [...list].sort((a,b)=>(rank.has(a)?rank.get(a):1e9)-(rank.has(b)?rank.get(b):1e9));}
 function saveCustomWatchGroups(){try{localStorage.setItem(WATCH_CUSTOM_GROUPS_KEY,JSON.stringify(customWatchGroups));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
 function saveWatchAssetGroups(){try{localStorage.setItem(WATCH_ASSET_GROUP_KEY,JSON.stringify(watchAssetGroup));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
 function saveHiddenWatchIds(){try{localStorage.setItem(WATCH_HIDDEN_KEY,JSON.stringify([...hiddenWatchIds]));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
+function saveHiddenWatchGroups(){try{localStorage.setItem(WATCH_HIDDEN_GROUPS_KEY,JSON.stringify([...hiddenWatchGroups]));}catch{}if(!applyingShared)scheduleSyncWatchlist();}
 function tvWatchChange(n){return Number.isFinite(n)?`${Math.abs(n)<0.005?'0.00':n.toFixed(2)}%`:'';}
 function renderWatchPriceHTML(a){if(!Number.isFinite(a?.price))return '';const txt=formatPrice(a,a.price);const tk=watchPriceTicks.get(a.id);if(tk&&tk.text===txt&&tk.dir&&tk.idx>=0&&tk.idx<txt.length){return `${escapeHTML(txt.slice(0,tk.idx))}<span class="tick-tail ${tk.dir>0?'tick-up':'tick-down'}">${escapeHTML(txt.slice(tk.idx))}</span>`;}return escapeHTML(txt);}
 function removeWatchAsset(id){const removed=ASSETS.find(a=>a.id===id);let changed=false;if(id?.startsWith('sym_')&&removeSavedAsset(id)){changed=true;if(Object.prototype.hasOwnProperty.call(watchAssetGroup,id)){delete watchAssetGroup[id];saveWatchAssetGroups();}}else if(removed){hiddenWatchIds.add(id);saveHiddenWatchIds();changed=true;}if(changed){for(const grp of Object.keys(watchOrder))if(Array.isArray(watchOrder[grp]))saveWatchOrder(grp,watchOrder[grp].filter(x=>x!==id));scheduleSyncWatchlist();renderWatchlist();toast(`已从自选移除 ${removed?shortSymbol(removed.symbol):id}`);}}
@@ -237,18 +242,131 @@ function openWatchGroupManager(pendingAssetId=null){
   closeWatchGroupMenu();
   openUtility(pendingAssetId?'新建分组并移入':'管理自选分组','WATCHLIST GROUPS',`<form class="settings-form" id="watch-group-create-form"><label>新建自选分组<div style="display:flex;gap:8px"><input id="new-watch-group-name" maxlength="16" placeholder="例如：贵金属、核心观察、黄金" aria-label="分组名称"/><button type="submit" class="primary-button">${pendingAssetId?'创建并移入':'创建分组'}</button></div></label><p class="settings-status" id="watch-group-mgr-err"></p></form><p class="settings-hint">支持跨组长按拖动、右键切换、行内快速移入，以及在右下角详情卡片换组；按品种市场分类自动生成的默认分组保留固定。</p><div class="watch-group-mgr-list" id="watch-group-mgr-list"></div>`);
   const input=$('#new-watch-group-name'),errEl=$('#watch-group-mgr-err'),listEl=$('#watch-group-mgr-list');
-  const validateName=(raw,exclude='')=>{const name=String(raw||'').trim();if(!name)return {error:'请输入分组名称'};if(name.length>16)return {error:'分组名称请控制在 16 个字符以内'};if(name==='all'||name==='全部')return {error:'不能使用保留名称'};if(name!==exclude&&allWatchGroups().includes(name))return {error:`分组「${name}」已存在`};return {name};};
-  const renderMgrList=()=>{if(!customWatchGroups.length){listEl.innerHTML='<div class="no-results">尚未创建自定义分组，可在上方输入名称新建</div>';return;}listEl.innerHTML=customWatchGroups.map(g=>{const cnt=ASSETS.filter(a=>!a.unavailable&&assetGroup(a)===g).length;return `<div class="watch-group-mgr-row" data-mgr-group="${escapeHTML(g)}"><strong>${escapeHTML(g)} <span class="muted">(${cnt})</span></strong><button type="button" class="secondary-button" data-rename-group="${escapeHTML(g)}">重命名</button><button type="button" class="secondary-button" data-delete-group="${escapeHTML(g)}">删除</button></div>`;}).join('');};
-  $('#watch-group-create-form').onsubmit=e=>{e.preventDefault();errEl.textContent='';const check=validateName(input.value);if(check.error){errEl.textContent=check.error;input.focus();return;}customWatchGroups.push(check.name);saveCustomWatchGroups();watchGroup=check.name;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}if(pendingAssetId){moveAssetToGroup(pendingAssetId,check.name);closeDialog('utility-dialog');return;}input.value='';renderMgrList();renderWatchlist();toast(`已创建分组「${check.name}」`);};
-  listEl.onclick=e=>{const ren=e.target.closest('[data-rename-group]'),del=e.target.closest('[data-delete-group]'),cancel=e.target.closest('[data-cancel-rename]'),save=e.target.closest('[data-save-rename]');
+  const validateName=(raw,exclude='')=>{const name=String(raw||'').trim();if(!name)return {error:'请输入分组名称'};if(name.length>16)return {error:'分组名称请控制在 16 个字符以内'};if(name==='all'||name==='全部'){if(!exclude&&hiddenWatchGroups.has('all'))return {restore:'all'};return {error:'不能使用保留名称'};}if(!exclude&&hiddenWatchGroups.has(name))return {restore:name};if(name!==exclude&&allRawWatchGroups().includes(name))return {error:`分组「${name}」已存在`};return {name};};
+  const renderMgrList=()=>{let html=customWatchGroups.length?customWatchGroups.map(g=>{const cnt=ASSETS.filter(a=>!a.unavailable&&assetGroup(a)===g).length;return `<div class="watch-group-mgr-row" data-mgr-group="${escapeHTML(g)}"><strong>${escapeHTML(g)} <span class="muted">(${cnt})</span></strong><button type="button" class="secondary-button" data-rename-group="${escapeHTML(g)}">重命名</button><button type="button" class="secondary-button" data-delete-group="${escapeHTML(g)}">删除</button></div>`;}).join(''):'<div class="no-results">尚未创建自定义分组，可在上方输入名称新建</div>';if(hiddenWatchGroups.size){html+='<div class="watch-group-menu-title" style="margin-top:12px">已删除的默认列表（点击恢复）</div>'+[...hiddenWatchGroups].map(g=>{const label=g==='all'?'全部':g;return `<div class="watch-group-mgr-row" data-mgr-group="${escapeHTML(g)}"><strong>${escapeHTML(label)}</strong><button type="button" class="secondary-button" data-restore-group="${escapeHTML(g)}">恢复</button></div>`;}).join('');}listEl.innerHTML=html;};
+  $('#watch-group-create-form').onsubmit=e=>{e.preventDefault();errEl.textContent='';const check=validateName(input.value);if(check.error){errEl.textContent=check.error;input.focus();return;}if(check.restore){restoreWatchGroup(check.restore);if(pendingAssetId&&check.restore!=='all'){moveAssetToGroup(pendingAssetId,check.restore);closeDialog('utility-dialog');return;}input.value='';renderMgrList();return;}customWatchGroups.push(check.name);saveCustomWatchGroups();watchGroup=check.name;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}if(pendingAssetId){moveAssetToGroup(pendingAssetId,check.name);closeDialog('utility-dialog');return;}input.value='';renderMgrList();renderWatchlist();toast(`已创建分组「${check.name}」`);};
+  listEl.onclick=e=>{const ren=e.target.closest('[data-rename-group]'),del=e.target.closest('[data-delete-group]'),rest=e.target.closest('[data-restore-group]'),cancel=e.target.closest('[data-cancel-rename]'),save=e.target.closest('[data-save-rename]');
     if(ren){const oldName=ren.dataset.renameGroup,row=ren.closest('.watch-group-mgr-row');row.innerHTML=`<input class="rename-group-input" maxlength="16" value="${escapeHTML(oldName)}"/><button type="button" class="primary-button" data-save-rename="${escapeHTML(oldName)}">保存</button><button type="button" class="secondary-button" data-cancel-rename="1">取消</button>`;row.querySelector('input').focus();return;}
     if(cancel){renderMgrList();return;}
     if(save){const oldName=save.dataset.saveRename,row=save.closest('.watch-group-mgr-row'),check=validateName(row.querySelector('.rename-group-input')?.value,oldName);if(check.error){errEl.textContent=check.error;return;}errEl.textContent='';if(check.name!==oldName){customWatchGroups=customWatchGroups.map(x=>x===oldName?check.name:x);saveCustomWatchGroups();for(const k of Object.keys(watchAssetGroup))if(watchAssetGroup[k]===oldName)watchAssetGroup[k]=check.name;saveWatchAssetGroups();if(Array.isArray(watchOrder[oldName])){watchOrder[check.name]=watchOrder[oldName];delete watchOrder[oldName];saveWatchOrder(check.name,watchOrder[check.name]);}if(watchGroupOrder.includes(oldName))saveWatchGroupOrder(watchGroupOrder.map(x=>x===oldName?check.name:x));if(watchGroup===oldName){watchGroup=check.name;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}}renderWatchlist();toast(`已重命名为「${check.name}」`);}renderMgrList();return;}
-    if(del){const grp=del.dataset.deleteGroup;customWatchGroups=customWatchGroups.filter(x=>x!==grp);saveCustomWatchGroups();for(const k of Object.keys(watchAssetGroup))if(watchAssetGroup[k]===grp)watchAssetGroup[k]='自选';saveWatchAssetGroups();if(Object.prototype.hasOwnProperty.call(watchOrder,grp)){delete watchOrder[grp];try{localStorage.setItem(WATCH_ORDER_KEY,JSON.stringify(watchOrder));}catch{}}if(watchGroupOrder.includes(grp))saveWatchGroupOrder(watchGroupOrder.filter(x=>x!==grp));if(watchGroup===grp){watchGroup='自选';try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}}renderMgrList();renderWatchlist();toast(`已删除分组「${grp}」，组内品种已移回「自选」`);}
+    if(rest){restoreWatchGroup(rest.dataset.restoreGroup);renderMgrList();return;}
+    if(del){deleteWatchGroup(del.dataset.deleteGroup);renderMgrList();}
   };
   renderMgrList();setTimeout(()=>input.focus(),20);
 }
-function renderWatchTabs(){const tabs=$('#watchlist-tabs');if(!tabs)return;if(!allWatchGroups().includes(watchGroup)&&watchGroup!=='all'){watchGroup='all';}tabs.innerHTML=`${orderedWatchTabKeys().map(g=>g==='all'?`<button class="${watchGroup==='all'?'active':''}" data-watch-group="all" title="点击切换分组 · 长按拖动调整标签顺序">全部</button>`:`<button class="${watchGroup===g?'active':''}" data-watch-group="${escapeHTML(g)}" title="点击切换分组 · 长按拖动调整标签顺序">${escapeHTML(g)}</button>`).join('')}<button type="button" class="watchlist-tab-add" data-manage-watch-groups="1" title="新建或管理自定义分组">＋</button>`;}
+function watchTabGlyph(key,keys){
+  if(key==='all')return '全';
+  const s=String(key||'').trim();
+  if(!s)return '?';
+  const ch=[...s][0];
+  const up=ch.toUpperCase();
+  if(/^[A-Za-z0-9]+$/.test(s)&&s.length>=2){
+    const clash=keys.some(k=>k!==key&&k!=='all'&&[...String(k||'').trim()][0]?.toUpperCase()===up);
+    if(clash)return s.slice(0,2).toUpperCase();
+  }
+  return up;
+}
+let watchTabTipEl=null;
+function hideWatchTabTip(){if(watchTabTipEl)watchTabTipEl.hidden=true;}
+function showWatchTabTip(btn){
+  const label=btn?.dataset?.tabLabel;if(!label||draggingTabKey||draggingWatchId)return;
+  if(!watchTabTipEl){watchTabTipEl=document.createElement('div');watchTabTipEl.className='watch-tab-tip';watchTabTipEl.hidden=true;document.body.appendChild(watchTabTipEl);}
+  watchTabTipEl.textContent=label;watchTabTipEl.hidden=false;
+  const r=btn.getBoundingClientRect(),w=watchTabTipEl.offsetWidth||48;
+  const left=Math.max(w/2+8,Math.min(window.innerWidth-w/2-8,r.left+r.width/2));
+  watchTabTipEl.style.left=`${Math.round(left)}px`;
+  watchTabTipEl.style.top=`${Math.round(Math.max(36,r.top-8))}px`;
+}
+function deleteWatchGroup(grp){
+  const keys=orderedWatchTabKeys();
+  if(!keys.includes(grp))return false;
+  if(keys.length<=1){toast('至少保留一个市场列表');return false;}
+  const label=grp==='all'?'全部':grp;
+  if(customWatchGroups.includes(grp)){
+    customWatchGroups=customWatchGroups.filter(x=>x!==grp);saveCustomWatchGroups();
+    const fallback=allWatchGroups().includes('自选')?'自选':(allWatchGroups()[0]||'自选');
+    for(const k of Object.keys(watchAssetGroup))if(watchAssetGroup[k]===grp)watchAssetGroup[k]=fallback;
+    saveWatchAssetGroups();
+    if(Object.prototype.hasOwnProperty.call(watchOrder,grp)){delete watchOrder[grp];try{localStorage.setItem(WATCH_ORDER_KEY,JSON.stringify(watchOrder));}catch{}}
+    if(watchGroupOrder.includes(grp))saveWatchGroupOrder(watchGroupOrder.filter(x=>x!==grp));
+    if(watchGroup===grp){watchGroup=orderedWatchTabKeys()[0]||'all';try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}}
+    renderWatchlist();toast(`已删除列表「${label}」，组内品种已移至「${fallback}」`);
+    return true;
+  }
+  hiddenWatchGroups.add(grp);saveHiddenWatchGroups();
+  if(watchGroupOrder.includes(grp))saveWatchGroupOrder(watchGroupOrder.filter(x=>x!==grp));
+  if(watchGroup===grp){watchGroup=orderedWatchTabKeys()[0]||'all';try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}}
+  renderWatchlist();toast(`已删除列表「${label}」（可在“新建或管理列表”中恢复）`);
+  return true;
+}
+function restoreWatchGroup(grp){
+  if(!hiddenWatchGroups.has(grp))return false;
+  hiddenWatchGroups.delete(grp);saveHiddenWatchGroups();
+  watchGroup=grp;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}
+  renderWatchlist();toast(`已恢复列表「${grp==='all'?'全部':grp}」`);
+  return true;
+}
+function openWatchTabContextMenu(groupKey,point){
+  hideWatchTabTip();
+  let menu=$('#watch-group-menu');
+  if(!menu){menu=document.createElement('div');menu.id='watch-group-menu';menu.className='watch-group-menu';menu.hidden=true;menu.setAttribute('role','menu');document.body.appendChild(menu);}
+  menu.dataset.assetId='';menu.dataset.menuMode='tab';
+  const keys=orderedWatchTabKeys();
+  const hasGroup=Boolean(groupKey)&&keys.includes(groupKey);
+  const isCustom=hasGroup&&customWatchGroups.includes(groupKey);
+  const label=groupKey==='all'?'全部':groupKey;
+  const cnt=hasGroup?orderedWatchItems(groupKey).length:0;
+  let html='';
+  if(hasGroup){
+    html=`<div class="watch-group-menu-title">列表「${escapeHTML(label)}」· ${cnt} 个品种</div>`;
+    if(keys.length>1)html+=`<button type="button" class="danger" data-delete-watch-tab="${escapeHTML(groupKey)}"><span>× 删除列表「${escapeHTML(label)}」</span></button>`;
+    if(isCustom)html+=`<button type="button" data-rename-watch-tab="${escapeHTML(groupKey)}"><span>✎ 重命名列表</span></button>`;
+    html+='<div class="watch-group-menu-sep"></div>';
+  }else{
+    html='<div class="watch-group-menu-title">市场列表</div>';
+  }
+  html+=`<button type="button" data-manage-watch-groups="1"><span>＋ 新建或管理列表…</span></button>`;
+  menu.innerHTML=html;
+  menu.hidden=false;
+  const mw=menu.offsetWidth||190,mh=menu.offsetHeight||160;
+  const px=point?.x??window.innerWidth/2,py=point?.y??window.innerHeight/2;
+  const left=px+mw<=window.innerWidth-8?Math.max(8,px):Math.max(8,window.innerWidth-mw-8);
+  const top=py+mh<=window.innerHeight-8?Math.max(8,py):Math.max(8,py-mh);
+  menu.style.left=`${left}px`;menu.style.top=`${top}px`;
+}
+function openWatchHeaderMenu(anchorBtn){
+  hideWatchTabTip();
+  let menu=$('#watch-group-menu');
+  if(!menu){menu=document.createElement('div');menu.id='watch-group-menu';menu.className='watch-group-menu';menu.hidden=true;menu.setAttribute('role','menu');document.body.appendChild(menu);}
+  if(!menu.hidden&&menu.dataset.menuMode==='header'){closeWatchGroupMenu();return;}
+  menu.dataset.assetId='';menu.dataset.menuMode='header';
+  const keys=orderedWatchTabKeys();
+  const canDel=keys.length>1;
+  const rows=keys.map(g=>{
+    const isAll=g==='all',label=isAll?'全部':g,glyph=watchTabGlyph(g,keys),cnt=orderedWatchItems(g).length,act=watchGroup===g;
+    return `<div class="watch-hdr-row"><button type="button" class="${act?'active':''}" data-select-watch-tab="${escapeHTML(g)}"><span class="watch-hdr-main"><i class="watch-hdr-dot${act?' active':''}">${escapeHTML(glyph)}</i><span>${escapeHTML(label)}</span></span><small class="muted">${cnt}${act?' ✓':''}</small></button>${canDel?`<button type="button" class="watch-hdr-del" data-delete-watch-tab="${escapeHTML(g)}" title="删除列表「${escapeHTML(label)}」" aria-label="删除列表 ${escapeHTML(label)}">×</button>`:''}</div>`;
+  }).join('');
+  menu.innerHTML=`<div class="watch-group-menu-title">切换或管理市场列表</div>${rows}<div class="watch-group-menu-sep"></div><button type="button" data-manage-watch-groups="1"><span>＋ 新建或管理列表…</span></button>`;
+  menu.hidden=false;
+  const r=anchorBtn.getBoundingClientRect(),mw=menu.offsetWidth||215,mh=menu.offsetHeight||280;
+  const left=Math.max(8,Math.min(r.left,window.innerWidth-mw-8));
+  const top=r.bottom+4+mh<=window.innerHeight-8?r.bottom+4:Math.max(8,r.top-mh-4);
+  menu.style.left=`${left}px`;menu.style.top=`${top}px`;
+}
+function renderWatchTabs(){
+  const tabs=$('#watchlist-tabs');if(!tabs)return;
+  const keys=orderedWatchTabKeys();
+  if(!keys.includes(watchGroup)){watchGroup=keys[0]||'all';}
+  const hdrName=$('#watch-header-name');if(hdrName)hdrName.textContent=watchGroup==='all'?'全部':watchGroup;
+  tabs.innerHTML=`${keys.map(g=>{
+    const label=g==='all'?'全部':g;
+    const glyph=watchTabGlyph(g,keys);
+    const two=[...glyph].length>=2;
+    const act=watchGroup===g;
+    return `<button type="button" class="watch-tab-circle${act?' active':''}${two?' is-two':''}" data-watch-group="${escapeHTML(g)}" data-tab-label="${escapeHTML(label)}" aria-label="${escapeHTML(label)}">${escapeHTML(glyph)}</button>`;
+  }).join('')}<button type="button" class="watchlist-tab-add watch-tab-circle" data-manage-watch-groups="1" data-tab-label="新建或管理列表" aria-label="新建或管理列表">＋</button>`;
+  tabs.querySelector('button.active')?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+}
 function bindWatchlistDnD(){if(watchDndReady)return;const box=$('#watchlist-rows'),tabs=$('#watchlist-tabs');if(!box)return;watchDndReady=true;
   box.addEventListener('dragstart',e=>e.preventDefault());
   tabs?.addEventListener('dragstart',e=>e.preventDefault());
@@ -326,12 +444,13 @@ function bindWatchlistDnD(){if(watchDndReady)return;const box=$('#watchlist-rows
   const startTabLongDrag=()=>{
     tabPressTimer=null;if(!tabPressInfo||!tabPressInfo.btn.isConnected){cleanupDrag();return;}
     closeWatchGroupMenu();window.getSelection?.()?.removeAllRanges?.();
+    hideWatchTabTip();
     draggingTabKey=tabPressInfo.key;
     tabPressInfo.btn.classList.add('tab-dragging');
     document.body.classList.add('watch-long-dragging');
     const ghost=document.createElement('div');
     ghost.className='watch-tab-ghost';
-    ghost.textContent=tabPressInfo.btn.textContent;
+    ghost.textContent=tabPressInfo.btn.dataset.tabLabel||tabPressInfo.btn.textContent;
     Object.assign(ghost.style,{left:`${tabPressInfo.curX-tabPressInfo.offsetX}px`,top:`${tabPressInfo.curY-tabPressInfo.offsetY}px`});
     document.body.appendChild(ghost);tabGhost=ghost;
     updateTabHover(tabPressInfo.curX,tabPressInfo.curY);
@@ -340,7 +459,9 @@ function bindWatchlistDnD(){if(watchDndReady)return;const box=$('#watchlist-rows
     if(tabPressInfo){
       tabPressInfo.curX=e.clientX;tabPressInfo.curY=e.clientY;
       if(!draggingTabKey){
-        if(Math.hypot(e.clientX-tabPressInfo.startX,e.clientY-tabPressInfo.startY)>10)cleanupDrag();
+        const moved=Math.hypot(e.clientX-tabPressInfo.startX,e.clientY-tabPressInfo.startY);
+        if(tabPressInfo.pointerType==='mouse'){if(moved>6)startTabLongDrag();}
+        else if(moved>8)cleanupDrag();
         return;
       }
       if(tabGhost){
@@ -405,15 +526,21 @@ function bindWatchlistDnD(){if(watchDndReady)return;const box=$('#watchlist-rows
   tabs?.addEventListener('pointerdown',e=>{
     if(e.button!==0||draggingWatchId||draggingTabKey)return;
     const btn=e.target.closest('[data-watch-group]');if(!btn)return;
-    cleanupDrag();
+    cleanupDrag();hideWatchTabTip();
     const r=btn.getBoundingClientRect();
-    tabPressInfo={key:btn.dataset.watchGroup,btn,startX:e.clientX,startY:e.clientY,curX:e.clientX,curY:e.clientY,offsetX:e.clientX-r.left,offsetY:e.clientY-r.top,rect:r};
+    tabPressInfo={key:btn.dataset.watchGroup,btn,pointerType:e.pointerType,startX:e.clientX,startY:e.clientY,curX:e.clientX,curY:e.clientY,offsetX:e.clientX-r.left,offsetY:e.clientY-r.top,rect:r};
     bindWin();
-    tabPressTimer=setTimeout(startTabLongDrag,200);
+    tabPressTimer=setTimeout(startTabLongDrag,e.pointerType==='mouse'?200:420);
   });
+  tabs?.addEventListener('scroll',()=>{if(tabPressTimer){clearTimeout(tabPressTimer);tabPressTimer=null;}if(!draggingTabKey&&tabPressInfo)cleanupDrag();hideWatchTabTip();},{passive:true});
+  tabs?.addEventListener('wheel',e=>{if(tabs.scrollWidth>tabs.clientWidth&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){e.preventDefault();tabs.scrollLeft+=e.deltaY;}},{passive:false});
+  tabs?.addEventListener('pointerover',e=>{if(e.pointerType==='touch')return;const b=e.target.closest('[data-tab-label]');if(b)showWatchTabTip(b);});
+  tabs?.addEventListener('pointerout',e=>{const nxt=e.relatedTarget?.closest?.('[data-tab-label]');if(!nxt||!tabs.contains(nxt))hideWatchTabTip();});
+  tabs?.addEventListener('pointerleave',hideWatchTabTip);
+  tabs?.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();if(tabPressTimer){clearTimeout(tabPressTimer);tabPressTimer=null;}cleanupDrag();const btn=e.target.closest('[data-watch-group]');openWatchTabContextMenu(btn?.dataset?.watchGroup||'',{x:e.clientX,y:e.clientY});});
   box.addEventListener('scroll',closeWatchGroupMenu,{passive:true});
   box.addEventListener('contextmenu',e=>{if(pressTimer){clearTimeout(pressTimer);pressTimer=null;}const row=e.target.closest('.watch-row');if(!row)return;e.preventDefault();openWatchGroupMenu(row.dataset.watchId,{x:e.clientX,y:e.clientY},'full');});
-  document.addEventListener('contextmenu',e=>{if(!e.target.closest('.watch-row'))closeWatchGroupMenu();});
+  document.addEventListener('contextmenu',e=>{if(!e.target.closest('.watch-row,#watchlist-tabs'))closeWatchGroupMenu();});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeWatchGroupMenu();});
   box.addEventListener('keydown',e=>{const row=e.target.closest('.watch-row');if(!row||e.target.closest('button'))return;if(e.key==='Enter'||e.key===' '){e.preventDefault();selectAsset(row.dataset.selectAsset);}});
 }
@@ -837,7 +964,7 @@ async function chooseSearchAsset(result,{signal},comparison){
  if(result.provider!=='local'){
   await fetchBars(item.id,target.timeframe,{source:result.provider,limit:500});
   signal.throwIfAborted();if(!dialog.open||target!==activeConfig())return;
-  item=rememberSearchAsset(item);const targetGroup=watchGroup!=='all'&&allWatchGroups().includes(watchGroup)?watchGroup:'自选';if(!watchAssetGroup[item.id]||!builtinWatchGroups().includes(item.market)||item.id.startsWith('sym_')){watchAssetGroup[item.id]=targetGroup;saveWatchAssetGroups();}for(const grp of new Set([targetGroup,'all'])){const cur=orderedWatchItems(grp).map(x=>x.id).filter(x=>x!==item.id);saveWatchOrder(grp,[item.id,...cur]);}toast(`已添加 ${item.name} 到「${targetGroup}」分组`);
+  item=rememberSearchAsset(item);const targetGroup=watchGroup!=='all'&&allWatchGroups().includes(watchGroup)?watchGroup:(allWatchGroups().includes('自选')?'自选':(allWatchGroups()[0]||'自选'));if(!watchAssetGroup[item.id]||!builtinWatchGroups().includes(item.market)||item.id.startsWith('sym_')){watchAssetGroup[item.id]=targetGroup;saveWatchAssetGroups();}for(const grp of new Set([targetGroup,'all'])){const cur=orderedWatchItems(grp).map(x=>x.id).filter(x=>x!==item.id);saveWatchOrder(grp,[item.id,...cur]);}toast(`已添加 ${item.name} 到「${targetGroup}」分组`);
  }
  signal.throwIfAborted();if(!dialog.open||target!==activeConfig())return;
  if(comparison){addComparisonAsset(item);return '已加入待叠加列表，点击应用保存。';}
@@ -1168,13 +1295,17 @@ function openNewWorkspace(){openUtility('切换工作区','',`<div class="settin
 
 document.addEventListener('click',e=>{
   if(Date.now()<suppressWatchClickUntil&&e.target.closest('.watch-row,[data-watch-group]')){e.preventDefault();e.stopPropagation();return;}
-  if(!e.target.closest('#watch-group-menu,[data-move-asset]'))closeWatchGroupMenu();
+  if(!e.target.closest('#watch-group-menu,[data-move-asset],[data-watch-header-picker]'))closeWatchGroupMenu();
   if(!e.target.closest('#chart-tv-menu,[data-chart-more]'))closeChartMoreMenu();
   if(!e.target.closest('#tv-axis-plus-menu,.tv-axis-plus-btn'))closeAxisPlusMenu();
   const b=e.target.closest('button,[data-select-asset]');if(!b||b.disabled)return;
   if(b.dataset.watchDel){e.stopPropagation();removeWatchAsset(b.dataset.watchDel);return;}
   if(b.dataset.watchGroup){watchGroup=b.dataset.watchGroup;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}renderWatchlist();void refreshWatchlist();return;}
-  if(b.dataset.manageWatchGroups){openWatchGroupManager();return;}
+  if(b.dataset.watchHeaderPicker){openWatchHeaderMenu(b);return;}
+  if(b.dataset.selectWatchTab){watchGroup=b.dataset.selectWatchTab;try{localStorage.setItem(WATCH_GROUP_KEY,watchGroup);}catch{}closeWatchGroupMenu();renderWatchlist();void refreshWatchlist();return;}
+  if(b.dataset.deleteWatchTab){closeWatchGroupMenu();deleteWatchGroup(b.dataset.deleteWatchTab);return;}
+  if(b.dataset.renameWatchTab){const grp=b.dataset.renameWatchTab;closeWatchGroupMenu();openWatchGroupManager();if(grp)document.querySelector(`#watch-group-mgr-list [data-rename-group="${CSS.escape(grp)}"]`)?.click();return;}
+  if(b.dataset.manageWatchGroups){closeWatchGroupMenu();openWatchGroupManager();return;}
   if(b.dataset.moveAsset){openWatchGroupMenu(b.dataset.moveAsset,b);return;}
   if(b.dataset.moveTarget&&b.dataset.moveAssetId){moveAssetToGroup(b.dataset.moveAssetId,b.dataset.moveTarget);return;}
   if(b.dataset.moveNewGroup){openWatchGroupManager(b.dataset.moveNewGroup);return;}
