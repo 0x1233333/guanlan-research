@@ -7,14 +7,14 @@ import {fetchTradingView,tradingViewFailure,encodeTVMessage,decodeTVFrames} from
 import {publicAsset} from '../prototype/market-symbols.js';
 import {normalizeCustomConfig,fetchCustomProvider} from '../market-data/custom-provider.mjs';
 
-test('fourteen display intervals keep minutes distinct from months and round-trip Vela',()=>{
-  assert.deepEqual(TIMEFRAME_OPTIONS.map(t=>t.label),['1m','3m','5m','10m','15m','30m','1H','4H','1D','1W','1M','3M','6M','12M']);
+test('fifteen display intervals keep minutes distinct from months and round-trip Vela',()=>{
+  assert.deepEqual(TIMEFRAME_OPTIONS.map(t=>t.label),['1m','3m','5m','10m','15m','30m','1H','4H','1D','3D','1W','1M','3M','6M','12M']);
   assert.equal(normalizeTimeframe('1M'),'1mo');assert.equal(normalizeTimeframe('1m'),'1m');
   for(const t of TIMEFRAME_OPTIONS){assert.equal(normalizeTimeframe(t.label),t.id);assert.equal(timeframeLabel(t.id),t.label);assert.equal(timeframeFromVela(TV_INTERVALS[t.id]),t.id);}
 });
 test('unsupported explicit/automatic periods reject before any network request, including portable symbols',async()=>{
   const original=globalThis.fetch;let calls=0;globalThis.fetch=async()=>{calls++;throw Error('must not fetch');};
-  try{for(const [source,tf,symbol] of [['binance','10m','SOLUSDT'],['binance','3mo','BTCUSDT'],['yahoo','3m','AAPL'],['yahoo','6mo','AAPL'],['eastmoney','10m','1.600519'],['eastmoney','6mo','1.600519']]){
+  try{for(const [source,tf,symbol] of [['binance','10m','SOLUSDT'],['binance','3mo','BTCUSDT'],['yahoo','3m','AAPL'],['yahoo','3d','AAPL'],['yahoo','6mo','AAPL'],['eastmoney','10m','1.600519'],['eastmoney','3d','1.600519'],['eastmoney','6mo','1.600519']]){
     for(const selected of [source,'auto'])await assert.rejects(fetchMarketBars({asset:publicAsset(source,symbol).id,source:selected,timeframe:tf}),e=>e.code==='SOURCE_TIMEFRAME'&&e.message.includes('没有对应划分的数据'));
   }assert.equal(calls,0);}finally{globalThis.fetch=original;}
 });
@@ -24,7 +24,7 @@ test('Binance 3m and display 1M request different upstream units',async()=>{
   try{for(const tf of ['3m','1M']){const r=await fetchMarketBars({asset:'btc',source:'binance',timeframe:tf,limit:2});assert.equal(r.timeframe,normalizeTimeframe(tf));}assert.deepEqual(seen,['3m','1M']);}finally{clearMarketCache();globalThis.fetch=original;}
 });
 test('TradingView sends exact new resolutions for initial and historical series',async()=>{
-  for(const tf of ['3m','10m','3mo','6mo','1y']){
+  for(const tf of ['3m','10m','3d','3mo','6mo','1y']){
     const sent=[];class Socket extends EventEmitter{send(frame){const m=JSON.parse(decodeTVFrames(frame).payloads[0]);sent.push(m);if(m.m==='create_series')this.emit('message',encodeTVMessage('series_completed',[m.p[0],'sds_1','streaming']));if(m.m==='modify_series'){this.emit('message',encodeTVMessage('timescale_update',[m.p[0],{sds_1:{s:[{v:[1700000000,1,3,1,2,5]},{v:[1700000200,2,4,2,3,6]}]}}]));this.emit('message',encodeTVMessage('series_completed',[m.p[0],'sds_1','streaming']));}}terminate(){}}
     await fetchTradingView({mapping:{symbol:'NASDAQ:AAPL'},timeframe:tf,limit:2,from:1600000000,to:1800000000,session:null,settleMs:1,socketFactory:()=>{const socket=new Socket();queueMicrotask(()=>socket.emit('open'));return socket;}});
     assert.deepEqual(sent.filter(m=>['create_series','modify_series'].includes(m.m)).map(m=>m.p[4]),[TV_INTERVALS[tf],TV_INTERVALS[tf]]);
