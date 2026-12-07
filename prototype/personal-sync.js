@@ -93,7 +93,7 @@ export class PersonalSync{
     }return true;
     }catch(e){this.error=e.message;return false;}finally{this.busy=false;this.notify(changed);}
   }
-  async resolve(conflictId,choice){if(this.busy)throw Error('同步进行中，请稍后处理');await this.sync();if(this.error)throw Error(this.error);const conflict=this.conflicts.get(conflictId);if(!conflict)throw Error('该冲突已在其他设备处理');if(this.outbox.has(conflict.entityId))throw Error('此内容还有待传修改，请先同步');const expectedRev=this.entities.get(conflict.entityId)?.rev||0;await this.request('resolve',{conflictId,choice,expectedRev,deviceId:this.meta.deviceId});await this.sync();if(this.error)throw Error(this.error);}
+  async resolve(conflictId,choice){if(this.busy)throw Error('同步进行中，请稍后处理');await this.sync();if(this.error)throw Error(this.error);const conflict=this.conflicts.get(conflictId);if(!conflict)throw Error('该冲突已在其他设备处理');if(this.outbox.has(conflict.entityId))throw Error('此内容还有待传修改，请先同步');const expectedRev=this.entities.get(conflict.entityId)?.rev||0;await this.request('resolve',{conflictId,choice,expectedRev,deviceId:this.meta.deviceId,serverId:this.meta.serverId});await this.sync();if(this.error)throw Error(this.error);}
   start(){this.stop();this.online=()=>void this.sync();globalThis.addEventListener?.('online',this.online);this.timer=setInterval(()=>{if(!globalThis.document||document.visibilityState==='visible')void this.sync();},10000);void this.sync();}
   stop(){clearInterval(this.timer);globalThis.removeEventListener?.('online',this.online);}
   async close(){this.stop();this.closed=true;await this.flush();this.store.close();}

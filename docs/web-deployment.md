@@ -44,6 +44,12 @@ TradingView 账户不会从开发电脑自动迁移。无账户也可以使用�
 
 服务器上的 AI 可以使用用户配置的模型 API；若要使用 CLI，须在服务用户环境中独立安装和授权。网页不能自动借用访问者电脑上的 Codex 或 Antigravity。
 
+## 使用 S3 工作区
+
+在 VPS 的 `/etc/guanlan/guanlan.env` 中设置 `GUANLAN_SYNC_S3_BUCKET`、`GUANLAN_SYNC_S3_REGION` 和 `GUANLAN_SYNC_S3_KEY`。使用 Cloudflare R2 时同时设置 `GUANLAN_SYNC_S3_ENDPOINT`。由服务进程的 AWS SDK 凭据链提供凭据，重启服务以启用。完整 Web 服务、独立同步服务和桌面本机后端读取同一组配置。指向同一个桶和对象键的后端使用同一个云端工作区及其记录版本。
+
+浏览器仍登录 VPS 上的站点。桌面客户端可连接该站点，也可让本机后端访问同一个工作区。两种连接方式可共用云端的绘图、笔记和自选。VPS 上的 Web 账户、会话和服务配置仍保存在 VPS。切换现有工作区前，先按[个人同步迁移说明](personal-sync.md#可选的-s3-工作区)同步完并处理冲突。
+
 ## 运行与更新
 
 ```sh

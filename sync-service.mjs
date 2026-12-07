@@ -6,12 +6,105 @@ import {validEntity,SYNC_VERSION,stableJSON} from './prototype/sync-protocol.js'
 
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const exact=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
-export async function createSyncService({directory=path.resolve('data/personal-sync'),allowLocalPairing=false,pairingFile=process.env.GUANLAN_PAIRING_FILE,authorizeSession=()=>false}={}){
+export async function createConfiguredSyncService(options){
+  const cloudWorkspace=process.env.GUANLAN_SYNC_S3_BUCKET
+    ? (await import('./sync-s3.mjs')).s3WorkspaceFromEnv()
+    : null;
+  return createSyncService({...options,cloudWorkspace});
+}
+export async function createSyncService({directory=path.resolve('data/personal-sync'),allowLocalPairing=false,pairingFile=process.env.GUANLAN_PAIRING_FILE,authorizeSession=()=>false,cloudWorkspace=null}={}){
   await mkdir(directory,{recursive:true,mode:0o700});await chmod(directory,0o700);
   const authPath=path.join(directory,'access.json');let auth;
   try{auth=JSON.parse(await readFile(authPath,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('同步服务配置无法读取');auth={serverId:randomUUID(),token:randomBytes(32).toString('base64url')};await writeFile(authPath,JSON.stringify(auth),{flag:'wx',mode:0o600});}
   if(!auth.serverId||!auth.token)throw Error('同步服务配置无效');await chmod(authPath,0o600);
-  const db=new DatabaseSync(path.join(directory,'workspace.sqlite'));await chmod(path.join(directory,'workspace.sqlite'),0o600);
+  const localDbPath=path.join(directory,'workspace.sqlite');
+  const localDb=cloudWorkspace?null:new DatabaseSync(localDbPath);
+  if(localDb)await chmod(localDbPath,0o600);
+  const local=localDb?openWorkspace(localDb,auth.serverId):null;
+  async function run(method,input){
+    if(local)return local[method](input);
+    if(method!=='status'&&(!input||typeof input!=='object'))throw fail('同步请求格式无效');
+    for(let attempt=0;attempt<5;attempt++){
+      const remote=await cloudWorkspace.read();
+      const serverId=remote?remote.state.serverId:randomUUID();
+      const db=new DatabaseSync(':memory:');
+      try{
+        const workspace=openWorkspace(db,serverId);
+        if(remote)loadWorkspace(db,remote.state);
+        if(method!=='status'&&input.serverId!==serverId)throw fail('服务器身份已改变，请重新连接并合并资料',409);
+        if(method==='exchange'&&input.cursor>workspace.cursor())throw fail('云端版本早于设备已同步的版本，请检查是否恢复了旧快照',409);
+        const result=workspace[method](input);
+        const writes=method==='resolve'||method==='exchange'&&input.operations.length>0;
+        if(remote&&!writes)return result;
+        if(await cloudWorkspace.commit(remote?.etag,saveWorkspace(db,serverId)))return result;
+      }finally{db.close();}
+    }
+    throw fail('云端工作区正在被其他设备更新，请重新同步',503);
+  }
+  async function dispatch(method,input){
+    try{return await run(method,input);}
+    catch(error){
+      if(!cloudWorkspace||error.status)throw error;
+      throw fail('无法访问 S3 工作区，请检查云端配置或稍后重试',503);
+    }
+  }
+  async function handle(req,res,url){
+    if(!url.pathname.startsWith('/api/sync/'))return false;
+    const origin=req.headers.origin;
+    const headers={'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Origin'};
+    // Pairing uses an explicit bearer token; browsers never send cookies here.
+    if(origin&&(/^https?:\/\//.test(origin)||origin==='guanlan://app'))Object.assign(headers,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, POST, OPTIONS'});
+    const send=(status,value)=>{res.writeHead(status,headers);res.end(JSON.stringify(value));};
+    try{
+      if(req.method==='OPTIONS'){send(204,{});return true;}
+      if(url.pathname==='/api/sync/pairing'){
+        const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)&&/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host||'');
+        if(!allowLocalPairing||!local||req.method!=='POST'||req.headers['sec-fetch-site']==='cross-site'||origin&&origin!==`http://${req.headers.host}`)throw fail('配对信息只能在本机工作台读取',403);
+        if(!/^application\/json/.test(req.headers['content-type']||''))throw fail('需要 JSON 请求',415);
+        if(pairingFile){
+          let target;try{target=JSON.parse(await readFile(path.resolve(pairingFile),'utf8'));const u=new URL(target.url);if(u.username||u.password||u.search||u.hash||!['','/'].includes(u.pathname)||!(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))||typeof target.token!=='string'||target.token.length<20)throw Error();target.url=u.origin;}catch{throw fail('预配置的同步服务器配对文件无效',500);}
+          send(200,{ok:true,url:target.url,token:target.token});
+        }else send(200,{ok:true,serverId:cloudWorkspace?(await dispatch('status')).serverId:auth.serverId,token:auth.token});return true;
+      }
+      if(!exact(req.headers.authorization,`Bearer ${auth.token}`)&&!authorizeSession(req))throw fail('同步密钥无效或尚未配置',401);
+      if(req.method==='GET'&&url.pathname==='/api/sync/status'){send(200,await dispatch('status'));return true;}
+      if(req.method!=='POST'||!/^application\/json/.test(req.headers['content-type']||''))throw fail('需要 JSON POST 请求',405);
+      let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>12_000_000)throw fail('同步批次超过 12 MB',413);}
+      const input=JSON.parse(body);
+      if(url.pathname==='/api/sync/exchange')send(200,await dispatch('exchange',input));else if(url.pathname==='/api/sync/resolve')send(200,await dispatch('resolve',input));else throw fail('同步接口不存在',404);
+    }catch(e){send(e.status||400,{ok:false,error:{message:e.status?e.message:'同步请求或记录格式无效'}});}return true;
+  }
+  return {handle,exchange:local?.exchange??(input=>dispatch('exchange',input)),resolve:local?.resolve??(input=>dispatch('resolve',input)),authorizeBearer:req=>exact(req.headers.authorization,`Bearer ${auth.token}`),info:()=>({serverId:auth.serverId}),close(){localDb?.close();cloudWorkspace?.close?.();}};
+}
+
+const tableColumns={
+  clock:['id','seq'],
+  entities:['id','kind','scope','value','deleted','rev','device','updated'],
+  receipts:['op','device','result','digest'],
+  conflicts:['id','entity','local','remote','device','created','resolved'],
+  devices:['id','name','lastSeen']
+};
+function saveWorkspace(db,serverId){
+  const tables=Object.fromEntries(Object.keys(tableColumns).map(table=>[table,db.prepare(`SELECT * FROM ${table}`).all()]));
+  return {format:1,serverId,tables};
+}
+function loadWorkspace(db,state){
+  if(state.format!==1||typeof state.serverId!=='string'||!state.serverId||state.tables?.clock?.length!==1||
+      state.tables.clock[0].id!==1||!Number.isSafeInteger(state.tables.clock[0].seq)||state.tables.clock[0].seq<0){
+    throw Error('无效的云端工作区');
+  }
+  db.exec('BEGIN');
+  try{
+    for(const [table,columns] of Object.entries(tableColumns)){
+      if(!Array.isArray(state.tables[table]))throw Error('无效的云端工作区');
+      db.exec(`DELETE FROM ${table}`);
+      const insert=db.prepare(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(()=>'?').join(',')})`);
+      for(const row of state.tables[table])insert.run(...columns.map(column=>row[column]));
+    }
+    db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+}
+function openWorkspace(db,serverId){
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS clock(id INTEGER PRIMARY KEY CHECK(id=1),seq INTEGER NOT NULL);
     INSERT OR IGNORE INTO clock VALUES(1,0);
@@ -29,7 +122,7 @@ export async function createSyncService({directory=path.resolve('data/personal-s
   function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}
   function exchange(input){
     if(input.version!==SYNC_VERSION||typeof input.deviceId!=='string'||!/^[\w-]{8,100}$/.test(input.deviceId)||!Number.isSafeInteger(input.cursor)||input.cursor<0||!Array.isArray(input.operations)||input.operations.length>100)throw fail('同步请求格式无效');
-    if(input.serverId&&input.serverId!==auth.serverId)throw fail('服务器身份已改变，请重新连接并合并资料',409);
+    if(input.serverId&&input.serverId!==serverId)throw fail('服务器身份已改变，请重新连接并合并资料',409);
     return transaction(()=>{
       db.prepare('INSERT OR REPLACE INTO devices VALUES(?,?,?)').run(input.deviceId,String(input.deviceName||'未命名设备').slice(0,100),Date.now());
       const acknowledgements=[];
@@ -49,7 +142,7 @@ export async function createSyncService({directory=path.resolve('data/personal-s
       }
       const rows=db.prepare('SELECT * FROM entities WHERE rev>? ORDER BY rev LIMIT 501').all(input.cursor),hasMore=rows.length>500;
       const changes=rows.slice(0,500).map(unpack),cursor=hasMore?changes.at(-1).rev:Number(db.prepare('SELECT seq FROM clock WHERE id=1').get().seq);
-      return {ok:true,version:SYNC_VERSION,supportedKinds:['drawing','note','watchlist'],serverId:auth.serverId,acknowledgements,changes,cursor,hasMore,conflicts:unresolved()};
+      return {ok:true,version:SYNC_VERSION,supportedKinds:['drawing','note','watchlist'],serverId:serverId,acknowledgements,changes,cursor,hasMore,conflicts:unresolved()};
     });
   }
   function resolve(input){
@@ -70,32 +163,8 @@ export async function createSyncService({directory=path.resolve('data/personal-s
       db.prepare('UPDATE conflicts SET resolved=1 WHERE id=?').run(input.conflictId);next();return {ok:true,record};
     });
   }
-  async function handle(req,res,url){
-    if(!url.pathname.startsWith('/api/sync/'))return false;
-    const origin=req.headers.origin;
-    const headers={'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Origin'};
-    // Pairing uses an explicit bearer token; browsers never send cookies here.
-    if(origin&&(/^https?:\/\//.test(origin)||origin==='guanlan://app'))Object.assign(headers,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, POST, OPTIONS'});
-    const send=(status,value)=>{res.writeHead(status,headers);res.end(JSON.stringify(value));};
-    try{
-      if(req.method==='OPTIONS'){send(204,{});return true;}
-      if(url.pathname==='/api/sync/pairing'){
-        const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)&&/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host||'');
-        if(!allowLocalPairing||!local||req.method!=='POST'||req.headers['sec-fetch-site']==='cross-site'||origin&&origin!==`http://${req.headers.host}`)throw fail('配对信息只能在本机工作台读取',403);
-        if(!/^application\/json/.test(req.headers['content-type']||''))throw fail('需要 JSON 请求',415);
-        if(pairingFile){
-          let target;try{target=JSON.parse(await readFile(path.resolve(pairingFile),'utf8'));const u=new URL(target.url);if(u.username||u.password||u.search||u.hash||!['','/'].includes(u.pathname)||!(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))||typeof target.token!=='string'||target.token.length<20)throw Error();target.url=u.origin;}catch{throw fail('预配置的同步服务器配对文件无效',500);}
-          send(200,{ok:true,url:target.url,token:target.token});
-        }else send(200,{ok:true,serverId:auth.serverId,token:auth.token});return true;
-      }
-      if(!exact(req.headers.authorization,`Bearer ${auth.token}`)&&!authorizeSession(req))throw fail('同步密钥无效或尚未配置',401);
-      if(req.method==='GET'&&url.pathname==='/api/sync/status'){send(200,{ok:true,version:1,supportedKinds:['drawing','note','watchlist'],serverId:auth.serverId,devices:db.prepare('SELECT id,name,lastSeen FROM devices').all(),conflicts:unresolved().length});return true;}
-      if(req.method!=='POST'||!/^application\/json/.test(req.headers['content-type']||''))throw fail('需要 JSON POST 请求',405);
-      let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>12_000_000)throw fail('同步批次超过 12 MB',413);}
-      const input=JSON.parse(body);
-      if(url.pathname==='/api/sync/exchange')send(200,exchange(input));else if(url.pathname==='/api/sync/resolve')send(200,resolve(input));else throw fail('同步接口不存在',404);
-    }catch(e){send(e.status||400,{ok:false,error:{message:e.status?e.message:'同步请求或记录格式无效'}});}return true;
-  }
-  return {handle,exchange,resolve,authorizeBearer:req=>exact(req.headers.authorization,`Bearer ${auth.token}`),info:()=>({serverId:auth.serverId}),close(){db.close();}};
+  return {exchange,resolve,cursor:()=>Number(db.prepare('SELECT seq FROM clock WHERE id=1').get().seq),status:()=>({
+    ok:true,version:SYNC_VERSION,supportedKinds:['drawing','note','watchlist'],serverId,
+    devices:db.prepare('SELECT id,name,lastSeen FROM devices').all(),conflicts:unresolved().length
+  })};
 }
-

@@ -11567,7 +11567,7 @@ ${final.result.text}`, "ok");
       if (!conflict) throw Error("\u8BE5\u51B2\u7A81\u5DF2\u5728\u5176\u4ED6\u8BBE\u5907\u5904\u7406");
       if (this.outbox.has(conflict.entityId)) throw Error("\u6B64\u5185\u5BB9\u8FD8\u6709\u5F85\u4F20\u4FEE\u6539\uFF0C\u8BF7\u5148\u540C\u6B65");
       const expectedRev = this.entities.get(conflict.entityId)?.rev || 0;
-      await this.request("resolve", { conflictId, choice, expectedRev, deviceId: this.meta.deviceId });
+      await this.request("resolve", { conflictId, choice, expectedRev, deviceId: this.meta.deviceId, serverId: this.meta.serverId });
       await this.sync();
       if (this.error) throw Error(this.error);
     }

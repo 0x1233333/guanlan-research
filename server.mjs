@@ -8,7 +8,7 @@ import { parseStartupCliOptions, createRefreshController } from './refresh-confi
 import { createAlertService } from './server-alerts.mjs';
 import { tradingViewAuth, getTradingViewSession, onTradingViewSessionChange } from './tradingview-auth.mjs';
 import { createAIService } from './ai-service.mjs';
-import { createSyncService } from './sync-service.mjs';
+import { createConfiguredSyncService } from './sync-service.mjs';
 import { createWebAuth } from './web-auth.mjs';
 import { markWebSession } from './request-access.mjs';
 
@@ -23,7 +23,7 @@ liveQuoteHub.setTickRecorder(q => capturedStore.recordTick(q));
 const types = {'.webmanifest':'application/manifest+json','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
 const ai=createAIService();
 const webAuth=await createWebAuth();
-const personalSync=await createSyncService({directory:process.env.SYNC_DATA_DIR,allowLocalPairing:!webAuth.enabled,authorizeSession:webAuth.authorizeSync});
+const personalSync=await createConfiguredSyncService({directory:process.env.SYNC_DATA_DIR,allowLocalPairing:!webAuth.enabled,authorizeSession:webAuth.authorizeSync});
 const alerts=createAlertService({fetchMarketBars,getMarketCatalog,authorizeBearer:personalSync.authorizeBearer});
 setTradingViewSessionProvider(getTradingViewSession);
 onTradingViewSessionChange(()=>{clearMarketCache();liveQuoteHub.resetTV();});

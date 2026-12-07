@@ -9,6 +9,7 @@ relicense them or grant rights to third-party market data.
 | Vela 0.11.0, LuxAlgo | Apache-2.0; retain upstream attribution requirements | `prototype/vendor/VELA-LICENSE.txt`, `prototype/vendor/VELA-NOTICE.txt` |
 | https-proxy-agent 7.0.6; proxy-from-env 1.1.0; agent-base; debug; ms | MIT | Corresponding `node_modules` LICENSE files; full texts in desktop `THIRD-PARTY-LICENSES.txt` |
 | ws 8.23.1 | MIT | `node_modules/ws/LICENSE`; `WS-LICENSE.txt` in desktop bundles |
+| AWS SDK for JavaScript S3 client and bundled dependencies | Apache-2.0 and other upstream licenses | Package license files in desktop `THIRD-PARTY-LICENSES.txt` |
 | Electron 45.6.1 and Chromium | MIT and upstream component licenses | `LICENSE.electron.txt`, `LICENSES.chromium.html` in desktop distributions |
 
 Vela's visible chart attribution is retained. The bundled Vela build also
