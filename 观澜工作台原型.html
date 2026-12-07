@@ -11656,10 +11656,27 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     const result = await fetchBars(asset, intervalFromVela(tf), { source, limit: Math.min(1e3, range.limit || 1e3), from: range.from ? range.from / 1e3 : void 0, to: range.to ? range.to / 1e3 : void 0 });
     return { ...result, bars: result.bars.filter((b) => (range.from == null || b.time * 1e3 >= range.from) && (range.to == null || b.time * 1e3 < range.to)) };
   }
+  function comparisonSource(id) {
+    return assetFromId(id)?.sources[0]?.id || "auto";
+  }
+  function comparisonSnapshot(id, timeframe) {
+    const mapping = assetFromId(id)?.sources[0];
+    const current = getSnapshot(id, timeframe, mapping?.id || "auto");
+    if (!mapping || current?.bars?.length) return current;
+    const legacy = getSnapshot(id, timeframe, "auto");
+    if (legacy?.bars?.length && legacy.source?.id === mapping.id && legacy.source?.symbol === mapping.symbol && !legacy.source?.proxy) {
+      return { ...legacy, stale: true, error: current?.error || legacy.error };
+    }
+    return current;
+  }
+  function comparisonSeries(id, timeframe) {
+    const sourceData = comparisonSnapshot(id, timeframe);
+    return { asset: assetById(id), bars: sourceData?.bars || [], sourceData };
+  }
   function updateComparisonStatus(index, c, instance = chartInstances[index]) {
     const note = $(`[data-chart-index="${index}"] .legend-note`);
     if (!note) return;
-    const failures = c.comparisons.map((id) => ({ id, data: getSnapshot(id, c.timeframe) })).filter((x) => !x.data?.bars?.length || x.data.error);
+    const failures = c.comparisons.map((id) => ({ id, data: comparisonSnapshot(id, c.timeframe) })).filter((x) => !x.data?.bars?.length || x.data.error);
     const comparison = instance?.getComparisonStatus?.();
     const reason = { "missing-history": "\u7B49\u5F85\u5168\u90E8\u54C1\u79CD\u7684\u771F\u5B9E\u884C\u60C5", "no-common-range": "\u54C1\u79CD\u5386\u53F2\u8303\u56F4\u6CA1\u6709\u4EA4\u96C6", "outside-common-range": "\u5F53\u524D\u89C6\u56FE\u8D85\u51FA\u5171\u540C\u5386\u53F2\u8303\u56F4\uFF0C\u8BF7\u70B9\u51FB\u5168\u90E8", "no-observations-in-view": "\u5F53\u524D\u8303\u56F4\u7F3A\u5C11\u5B9E\u9645\u4EA4\u6613\u6570\u636E", "invalid-baseline": "\u6CA1\u6709\u6709\u6548\u6BD4\u8F83\u57FA\u51C6", "comparison-renderer-unavailable": "\u5F53\u524D\u56FE\u8868\u65E0\u6CD5\u7ED8\u5236\u6BD4\u8F83", "requested-range-unavailable": "\u8BE5\u8303\u56F4\u6CA1\u6709\u8DB3\u591F\u5171\u540C\u5386\u53F2\uFF0C\u8BF7\u70B9\u51FB\u5168\u90E8" }[comparison?.reason] || "\u5F53\u524D\u8303\u56F4\u65E0\u6CD5\u6BD4\u8F83";
     note.textContent = failures.length ? failures.map((x) => `${assetById(x.id).symbol} ${x.data?.bars?.length ? "\u7F13\u5B58\uFF0C\u5237\u65B0\u5931\u8D25" : "\u672A\u663E\u793A\uFF0C\u884C\u60C5\u672A\u53D6\u5F97"}`).join("\uFF1B") : comparison?.active && !comparison.comparable ? reason : "\u4E3B\u56FE\u4FDD\u7559\u4EF7\u683C\u4E0E\u8721\u70DB \xB7 \u53E0\u52A0\u7EBF\u6309\u57FA\u51C6\u7B49\u6BD4\u4F8B\u7F29\u653E";
@@ -11689,7 +11706,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     instance.loadingData = true;
     chartBusyCount++;
     try {
-      const results = await Promise.allSettled([fetchBars(c.assetId, c.timeframe, { source: c.source || "auto", force }), ...c.comparisons.map((id) => fetchBars(id, c.timeframe, { force }))]);
+      const results = await Promise.allSettled([fetchBars(c.assetId, c.timeframe, { source: c.source || "auto", force }), ...c.comparisons.map((id) => fetchBars(id, c.timeframe, { source: comparisonSource(id), force }))]);
       if (instance.destroyed || chartInstances[index] !== instance) return;
       const main = getSnapshot(c.assetId, c.timeframe, c.source || "auto");
       if (main?.bars?.length) {
@@ -11697,7 +11714,7 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
         if (curA && Number.isFinite(curA.price) && Number.isFinite(curA.quoteTime) && curA.quoteTime >= lastBar.time && curA.price !== lastBar.close) {
           applyLiveQuote(c.assetId, { price: curA.price, change: curA.quoteChange, changePercent: curA.change, time: curA.quoteTime }, curA.quoteSource || "");
         }
-        instance.update({ bars: main.bars, sourceData: main, comparisons: c.comparisons.map((id) => ({ asset: assetById(id), bars: getBars(id, c.timeframe), sourceData: getSnapshot(id, c.timeframe) })) });
+        instance.update({ bars: main.bars, sourceData: main, comparisons: c.comparisons.map((id) => comparisonSeries(id, c.timeframe)) });
       }
       updateCardFeed(index, c);
       updateRangeControls();
@@ -12004,8 +12021,8 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
         asset: assetById(c.assetId),
         bars: getBars(c.assetId, c.timeframe, c.source || "auto"),
         sourceData: getSnapshot(c.assetId, c.timeframe, c.source || "auto"),
-        loadBars: (id, tf, range) => loadProviderBars(id, tf, range, id === c.assetId ? c.source || "auto" : "auto"),
-        comparisons: c.comparisons.map((id) => ({ asset: assetById(id), bars: getBars(id, c.timeframe, "auto"), sourceData: getSnapshot(id, c.timeframe, "auto") })),
+        loadBars: (id, tf, range) => loadProviderBars(id, tf, range, id === c.assetId ? c.source || "auto" : comparisonSource(id)),
+        comparisons: c.comparisons.map((id) => comparisonSeries(id, c.timeframe)),
         mode: state.workspace === "compare" ? "compare" : "candles",
         timeframe: c.timeframe,
         tool: index === state.active ? tool : "cursor",
@@ -12270,12 +12287,13 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
       for (const index of visibleIndices()) {
         const c = configs()[index];
         for (const assetId of [c.assetId, ...c.comparisons]) {
-          const source = assetId === c.assetId ? c.source || "auto" : "auto";
-          entries.set(`${assetId}:${c.timeframe}:${source}`, { assetId, timeframe: c.timeframe, source });
+          const comparison = assetId !== c.assetId;
+          const source = comparison ? comparisonSource(assetId) : c.source || "auto";
+          entries.set(`${assetId}:${c.timeframe}:${source}`, { assetId, timeframe: c.timeframe, source, comparison });
         }
       }
       $("#bottom-content").innerHTML = `<div class="source-list">${[...entries.values()].map((c) => {
-        const r = getSnapshot(c.assetId, c.timeframe, c.source);
+        const r = c.comparison ? comparisonSnapshot(c.assetId, c.timeframe) : getSnapshot(c.assetId, c.timeframe, c.source);
         return `<div class="source-item"><strong>${escapeHTML(assetById(c.assetId).name)} \xB7 ${escapeHTML(r?.source?.name || "\u672A\u8FDE\u63A5")}</strong>${escapeHTML(r?.source?.symbol || "")} \xB7 ${c.timeframe}<br>\u884C\u60C5 ${formatTime(r?.asOf)} \xB7 \u83B7\u53D6 ${formatTime(r?.fetchedAt)}<br>${r?.bars?.length ? `${r.bars.length} \u6839 \xB7 ${formatTime(r.bars[0].time)} \u81F3 ${formatTime(r.bars.at(-1).time)}<br>` : ""}${escapeHTML(r?.error || r?.delay?.label || "\u7B49\u5F85\u54CD\u5E94")}${(r?.warnings || []).map((w) => `<br>${escapeHTML(w)}`).join("")}</div>`;
       }).join("")}</div>`;
     }
@@ -12310,11 +12328,11 @@ ${e.value.body || ""}` : JSON.stringify({ type: e.value.type, anchors: e.value.a
     try {
       const assets = /当前图表/.test(prompt) ? [context.activeAsset] : context.assets;
       const data = await Promise.all(assets.map(async (a) => {
-        const c = configs().find((c2) => c2.assetId === a.id);
+        const c = configs().find((c2) => c2.assetId === a.id), source = c ? c.source || "auto" : comparisonSource(a.id);
         try {
-          return [a.id, await fetchBars(a.id, context.timeframe, { source: c?.source || "auto" })];
+          return [a.id, await fetchBars(a.id, context.timeframe, { source })];
         } catch {
-          return [a.id, getSnapshot(a.id, context.timeframe, c?.source || "auto")];
+          return [a.id, c ? getSnapshot(a.id, context.timeframe, source) : comparisonSnapshot(a.id, context.timeframe)];
         }
       }));
       if (request3 !== researchRequest) return;
@@ -12855,7 +12873,7 @@ ${s.text}`)].join("\n\n"), symbols: currentContext.assets.map((a) => a.symbol).j
     signal?.throwIfAborted();
     const requests = visibleIndices().flatMap((index) => {
       const c = configs()[index];
-      return [{ asset: c.assetId, timeframe: c.timeframe, source: c.source || "auto" }, ...c.comparisons.map((asset) => ({ asset, timeframe: c.timeframe, source: "auto" }))];
+      return [{ asset: c.assetId, timeframe: c.timeframe, source: c.source || "auto" }, ...c.comparisons.map((asset) => ({ asset, timeframe: c.timeframe, source: comparisonSource(asset), comparison: true }))];
     });
     const distinct = [...new Map(requests.map((r) => [`${r.source}:${r.asset}:${r.timeframe}`, r])).values()];
     const pending2 = Promise.all(distinct.map(async (r) => {
@@ -12865,7 +12883,7 @@ ${s.text}`)].join("\n\n"), symbols: currentContext.assets.map((a) => a.symbol).j
         data = await fetchBars(r.asset, r.timeframe, { source: r.source, force: true, limit: 160 });
       } catch (e) {
         error = e.message;
-        data = getSnapshot(r.asset, r.timeframe, r.source);
+        data = r.comparison ? comparisonSnapshot(r.asset, r.timeframe) : getSnapshot(r.asset, r.timeframe, r.source);
       }
       if (!data?.bars?.length) return { asset: asset.name, symbol: asset.symbol, timeframe: r.timeframe, error: error || "\u6CA1\u6709\u884C\u60C5" };
       return { asset: asset.name, symbol: asset.symbol, timeframe: r.timeframe, source: data.source, quote: data.quote, asOf: data.asOf, fetchedAt: data.fetchedAt, delay: data.delay, warnings: data.warnings, error: error || data.error || null, bars: data.bars.slice(-120) };
@@ -13522,12 +13540,14 @@ ${s.url}`).join("\n")}`)].join("\n\n"), title: result.question.slice(0, 80), sym
       const data = await loadOlderBars(c.assetId, c.timeframe, { source: c.source || "auto" });
       if (instance.destroyed) return;
       const overlays = await Promise.all(c.comparisons.map(async (id) => {
-        let snapshot = getSnapshot(id, c.timeframe);
+        const current = comparisonSeries(id, c.timeframe);
+        if (!current.bars.length || current.bars[0].time <= data.bars[0].time) return current;
         try {
-          if (snapshot?.bars?.[0]?.time > data.bars[0].time) snapshot = await loadOlderBars(id, c.timeframe, { source: "auto" });
+          const snapshot = await loadOlderBars(id, c.timeframe, { source: comparisonSource(id) });
+          return { ...current, bars: snapshot.bars, sourceData: snapshot };
         } catch {
+          return current;
         }
-        return { asset: assetById(id), bars: snapshot?.bars || [], sourceData: snapshot };
       }));
       if (instance.destroyed) return;
       instance.update({ bars: data.bars, sourceData: data, comparisons: overlays });
