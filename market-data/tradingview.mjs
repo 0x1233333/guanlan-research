@@ -26,6 +26,30 @@ export function tradingViewFailure(message) {
   if(/unsupported resolution|invalid resolution|custom_resolution|unsupported_resolution|invalid_resolution/.test(detail))return new MarketError('TV_UNSUPPORTED_TIMEFRAME','TradingView：没有对应划分的数据',400);
   return new MarketError('TV_UNAVAILABLE','TradingView 未提供此标的或周期的数据；未自动改用匿名会话');
 }
+export function parseTVExtended(v, lpTime) {
+  const sess = typeof v?.current_session === 'string' ? v.current_session : '';
+  if (sess === 'market') return null;
+  const ntc = finite(v?.ntc), ntcT = finite(v?.ntc_time);
+  const rtc = finite(v?.rtc), rtcT = finite(v?.rtc_time);
+  const venue = typeof v?.exchange_traded_night_name === 'string' ? v.exchange_traded_night_name.trim() : '';
+  if (sess === 'night' && ntc !== null) {
+    return { session: 'night', price: ntc, change: finite(v?.nch), changePercent: finite(v?.nchp), time: ntcT, venue: venue || 'BOATS' };
+  }
+  if ((sess === 'pre_market' || sess === 'post_market') && rtc !== null) {
+    return { session: sess, price: rtc, change: finite(v?.rch), changePercent: finite(v?.rchp), time: rtcT, venue: '' };
+  }
+  if (sess === 'out_of_session' || !sess) {
+    if (ntc !== null && (rtc === null || (ntcT !== null && (rtcT === null || ntcT >= rtcT)))) {
+      if (sess === 'out_of_session' || (ntcT !== null && lpTime !== null && ntcT > lpTime)) {
+        return { session: 'night', price: ntc, change: finite(v?.nch), changePercent: finite(v?.nchp), time: ntcT, venue: venue || 'BOATS' };
+      }
+    }
+    if (rtc !== null && (sess === 'out_of_session' || (rtcT !== null && lpTime !== null && rtcT > lpTime))) {
+      return { session: 'post_market', price: rtc, change: finite(v?.rch), changePercent: finite(v?.rchp), time: rtcT, venue: '' };
+    }
+  }
+  return null;
+}
 /** A successful account result means a validated profile token was sent and this
  * exact series completed. It does not assert any other exchange entitlement. */
 export async function fetchTradingView({ mapping, timeframe, limit, from, to, session: suppliedSession, signal, socketFactory=(url,options)=>new WebSocket(url,options), timeoutMs=18000, settleMs=250 }) {
@@ -53,8 +77,8 @@ export async function fetchTradingView({ mapping, timeframe, limit, from, to, se
       const bars=validateBars([...collected.values()]).bars.filter(b=>(from===undefined||b.time>=from)&&(to===undefined||b.time<to)).slice(-limit);
       if(!bars.length){fail(new MarketError('TV_NO_DATA','TradingView 没有提供该标的或周期数据，可能需要交易所订阅'));return;}
       finished=true;clean();
-      const price=finite(quoteValues.lp), time=finite(quoteValues.lp_time);
-      const q=price!==null&&time!==null?{price,change:finite(quoteValues.ch),changePercent:finite(quoteValues.chp),time,timeMeaning:'quote',basis:'TradingView 源提供的最新报价及涨跌'}:quoteFromBars(bars);
+      const price=finite(quoteValues.lp), time=finite(quoteValues.lp_time), ext=parseTVExtended(quoteValues, time), qTime=time??ext?.time??null;
+      const q=price!==null&&qTime!==null?{price,change:finite(quoteValues.ch),changePercent:finite(quoteValues.chp),time:qTime,timeMeaning:'quote',basis:'TradingView 源提供的最新报价及涨跌',extended:ext}:quoteFromBars(bars);
       const warnings=['TradingView 公开图表协议不是官方稳定行情 API，接口和访问权限可能变化。'];
       if(!authenticated)warnings.push('当前使用公开匿名数据；未读取原 OpenChart 账户或凭据。');
       else warnings.push('此返回只证明本次标的/周期通过账户通道取得数据；TradingView 方案不等于每个交易所的实时行情订阅。');
@@ -72,7 +96,7 @@ export async function fetchTradingView({ mapping, timeframe, limit, from, to, se
     socket.on('open',()=>{
       if(finished||requestSignal?.aborted){abort();return;}
       send('set_auth_token',[authenticated?session.authToken:'unauthorized_user_token']);send('set_locale',['en','US']);
-      send('quote_create_session',[quote]);send('quote_set_fields',[quote,'lp','lp_time','ch','chp','short_name','type','exchange','currency_code']);send('quote_add_symbols',[quote,mapping.symbol]);
+      send('quote_create_session',[quote]);send('quote_set_fields',[quote,'lp','lp_time','ch','chp','rtc','rtc_time','rch','rchp','ntc','ntc_time','nch','nchp','current_session','exchange_traded_night_name','short_name','type','exchange','currency_code']);send('quote_add_symbols',[quote,mapping.symbol]);
       send('chart_create_session',[chart,'']);send('resolve_symbol',[chart,'sds_sym_1','='+JSON.stringify({symbol:mapping.symbol,adjustment:'none',backadjustment:'default'})]);
       send('create_series',[chart,'sds_1','s1','sds_sym_1',TV_INTERVALS[timeframe],limit,'']);
       if(from!==undefined||to!==undefined){const end=to??Math.floor(Date.now()/1000),begin=from??Math.max(0,end-limit*TIMEFRAME_SECONDS[timeframe]*5);send('modify_series',[chart,'sds_1','s1','sds_sym_1',TV_INTERVALS[timeframe],`r,${Math.floor(begin)}:${Math.ceil(end)-1}`]);}

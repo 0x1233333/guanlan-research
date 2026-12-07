@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 import {randomBytes} from 'node:crypto';
 import {finite,nowSeconds} from './common.mjs';
-import {encodeTVMessage,decodeTVFrames,getMarketSession,tvDelay} from './tradingview.mjs';
+import {encodeTVMessage,decodeTVFrames,getMarketSession,tvDelay,parseTVExtended} from './tradingview.mjs';
 import {createProxyAgent} from './proxy.mjs';
 export function createLiveQuoteHub() {
   const clients = new Set();
@@ -76,7 +76,7 @@ export function createLiveQuoteHub() {
         send("set_auth_token", [validAuth ? session.authToken : "unauthorized_user_token"]);
         send("set_locale", ["en", "US"]);
         send("quote_create_session", [tvQuoteSession]);
-        send("quote_set_fields", [tvQuoteSession, "lp", "lp_time", "ch", "chp", "volume", "high_price", "low_price", "open_price", "prev_close_price", "update_mode"]);
+        send("quote_set_fields", [tvQuoteSession, "lp", "lp_time", "ch", "chp", "rtc", "rtc_time", "rch", "rchp", "ntc", "ntc_time", "nch", "nchp", "current_session", "exchange_traded_night_name", "volume", "high_price", "low_price", "open_price", "prev_close_price", "update_mode"]);
         syncTVSubs();
       });
       ws.on("message", (raw) => {
@@ -96,7 +96,8 @@ export function createLiveQuoteHub() {
               const merged = { ...(tvRaw.get(sym) || {}), ...p[1].v };
               tvRaw.set(sym, merged);
               const price = finite(merged.lp);
-              if (price !== null && (p[1].v.lp !== void 0 || p[1].v.ch !== void 0 || p[1].v.chp !== void 0 || p[1].v.lp_time !== void 0)) {
+              if (price !== null && (p[1].v.lp !== void 0 || p[1].v.ch !== void 0 || p[1].v.chp !== void 0 || p[1].v.lp_time !== void 0 || p[1].v.rtc !== void 0 || p[1].v.rch !== void 0 || p[1].v.rchp !== void 0 || p[1].v.rtc_time !== void 0 || p[1].v.ntc !== void 0 || p[1].v.nch !== void 0 || p[1].v.nchp !== void 0 || p[1].v.ntc_time !== void 0 || p[1].v.current_session !== void 0 || p[1].v.exchange_traded_night_name !== void 0)) {
+                const lpTime = finite(merged.lp_time), ext = parseTVExtended(merged, lpTime);
                 const quote = {
                   provider: "tradingview",
                   symbol: sym,
@@ -108,7 +109,9 @@ export function createLiveQuoteHub() {
                   low: finite(merged.low_price),
                   prevClose: finite(merged.prev_close_price),
                   volume: finite(merged.volume),
-                  time: finite(merged.lp_time),receivedAt:nowSeconds(),delay:tvDelay(merged.update_mode),access:validAuth?"account":"public"
+                  time: lpTime ?? ext?.time ?? null,
+                  extended: ext,
+                  receivedAt:nowSeconds(),delay:tvDelay(merged.update_mode),access:validAuth?"account":"public"
                 };
                 tvState.set(sym, quote);
                 broadcast("tradingview", sym, quote);

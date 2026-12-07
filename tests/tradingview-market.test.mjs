@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {fetchTradingView,encodeTVMessage,decodeTVFrames,tradingViewFailure} from '../market-data/tradingview.mjs';
+import {fetchTradingView,encodeTVMessage,decodeTVFrames,tradingViewFailure,parseTVExtended} from '../market-data/tradingview.mjs';
 
 const mapping={symbol:'NASDAQ:AAPL',instrument:'Apple Inc.'};
 const account=()=>({authToken:'private-account-token',isPro:true,profileVerifiedAt:Date.now(),expiresAt:Date.now()+60000});
@@ -63,4 +63,11 @@ test('protocol classification recognizes unsupported symbols and periods without
   assert.equal(tradingViewFailure({m:'symbol_error',p:['cs','s','invalid symbol']}).code,'TV_SYMBOL_NOT_FOUND');
   assert.equal(tradingViewFailure({m:'series_error',p:['cs','s','s1','unsupported resolution']}).code,'TV_UNSUPPORTED_TIMEFRAME');
   assert.equal(tradingViewFailure({m:'auth_error',p:['secret']}).code,'TV_AUTH_REJECTED');
+});
+
+test('parseTVExtended extracts pre_market, post_market and night BOATS quotes while ignoring regular market session',()=>{
+  assert.equal(parseTVExtended({current_session:'market',rtc:110,rtc_time:1700000100},1700000000),null);
+  assert.deepEqual(parseTVExtended({current_session:'pre_market',rtc:105.5,rch:2.5,rchp:2.42,rtc_time:1700000200},1700000000),{session:'pre_market',price:105.5,change:2.5,changePercent:2.42,time:1700000200,venue:''});
+  assert.deepEqual(parseTVExtended({current_session:'post_market',rtc:99.2,rch:-0.8,rchp:-0.8,rtc_time:1700000300},1700000000),{session:'post_market',price:99.2,change:-0.8,changePercent:-0.8,time:1700000300,venue:''});
+  assert.deepEqual(parseTVExtended({current_session:'night',ntc:64.48,nch:0.11,nchp:0.17,ntc_time:1700000400,exchange_traded_night_name:'BOATS'},1700000000),{session:'night',price:64.48,change:0.11,changePercent:0.17,time:1700000400,venue:'BOATS'});
 });

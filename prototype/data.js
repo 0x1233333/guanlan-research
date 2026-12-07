@@ -43,7 +43,7 @@ export async function restoreMarketCache(store){
   durableMarketStore=store;
   for(const entry of await store.all('market')){if(entry?.key&&entry.snapshot?.bars?.length)snapshots.set(entry.key,{...entry.snapshot,stale:true,error:'本机历史缓存，等待联网刷新'});}
 }
-export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteChange;delete a.quoteTime;delete a.quoteProvider;}}
+export function invalidateMarketData(){cacheGeneration++;snapshots.clear();pending.clear();settledRequests.clear();quoteRequests.clear();for(const a of ASSETS){delete a.price;delete a.change;delete a.quoteChange;delete a.quoteTime;delete a.quoteProvider;delete a.extendedQuote;}}
 export const setPreferredSource=value=>{preferredSource=String(value||'auto');};
 export const marketKey=(asset,timeframe,source=preferredSource)=>`${source}:${asset}:${timeframe}`;
 export const getSnapshot=(asset,timeframe,source=preferredSource)=>snapshots.get(marketKey(asset,timeframe,source));
@@ -90,7 +90,7 @@ export async function fetchBars(asset,timeframe='1h',{source=preferredSource,lim
       const item=ASSETS.find(a=>a.id===asset),quote=result.quote;
       if(item&&quote&&Number.isFinite(quote.price)&&Number.isFinite(quote.time)&&quote.time>0&&sequence>=(quoteRequests.get(asset)||0)&&(!Number.isFinite(item.quoteTime)||quote.time>=item.quoteTime)){
         quoteRequests.set(asset,sequence);
-        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteProvider:result.source?.id,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
+        Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,extendedQuote:quote.extended??null,quoteProvider:result.source?.id,quoteSource:result.source?.name,quoteDelay:result.delay?.label});
       }
       return snapshot;
     }catch(error){
@@ -142,7 +142,7 @@ export function removeSavedAsset(id){
   return true;
 }
 export function getSavedAssets(){
-  return ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)&&!a.unavailable).map(({price,change,quoteChange,quoteTime,quoteProvider,quoteSource,quoteDelay,...a})=>structuredClone(a));
+  return ASSETS.filter(a=>!BUILTIN_IDS.has(a.id)&&!a.unavailable).map(({price,change,quoteChange,quoteTime,extendedQuote,quoteProvider,quoteSource,quoteDelay,...a})=>structuredClone(a));
 }
 export function applySyncedSavedAssets(list){
   if(!Array.isArray(list))return false;
@@ -180,7 +180,8 @@ export function applyLiveQuote(assetId,quote,sourceLabel=''){
    const tailClose=snap.bars?.at(-1)?.close;
    if(prevQuotePrice!==quote.price||prevQuoteTime!==quote.time||(Number.isFinite(tailClose)&&tailClose!==quote.price))displayBarOutOfSync=true;
  }
- if(quote.time<(item.quoteTime||0)&&!displayBarOutOfSync)return unchanged;
- Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,quoteProvider:provider,quoteSource:sourceLabel,quoteDelay:quote.delay?.label||`${sourceLabel} 报价推送 · 延迟未确认`});
- return {changed:prevPrice!==quote.price,barChanged:displayBarOutOfSync,dir:Number.isFinite(prevPrice)?Math.sign(quote.price-prevPrice):0};
+ if(quote.time<(item.quoteTime||0))return {...unchanged,barChanged:displayBarOutOfSync};
+ const nextExt=quote.extended===undefined?(item.extendedQuote??null):quote.extended,extChanged=JSON.stringify(item.extendedQuote??null)!==JSON.stringify(nextExt);
+ Object.assign(item,{price:quote.price,change:quote.changePercent,quoteChange:quote.change,quoteTime:quote.time,extendedQuote:nextExt,quoteProvider:provider,quoteSource:sourceLabel,quoteDelay:quote.delay?.label||`${sourceLabel} 报价推送 · 延迟未确认`});
+ return {changed:prevPrice!==quote.price||extChanged,barChanged:displayBarOutOfSync,dir:Number.isFinite(prevPrice)?Math.sign(quote.price-prevPrice):0};
 }
