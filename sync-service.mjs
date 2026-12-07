@@ -7,9 +7,12 @@ import {validEntity,SYNC_VERSION,stableJSON} from './prototype/sync-protocol.js'
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const exact=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 export async function createConfiguredSyncService(options){
-  const cloudWorkspace=process.env.GUANLAN_SYNC_S3_BUCKET
-    ? (await import('./sync-s3.mjs')).s3WorkspaceFromEnv()
-    : null;
+  const s3=process.env.GUANLAN_SYNC_S3_BUCKET;
+  const webdav=process.env.GUANLAN_SYNC_WEBDAV_URL;
+  if(s3&&webdav)throw Error('个人同步只能配置一个云端存储');
+  let cloudWorkspace=null;
+  if(s3)cloudWorkspace=(await import('./sync-s3.mjs')).s3WorkspaceFromEnv();
+  if(webdav)cloudWorkspace=(await import('./sync-webdav.mjs')).webdavWorkspaceFromEnv();
   return createSyncService({...options,cloudWorkspace});
 }
 export async function createSyncService({directory=path.resolve('data/personal-sync'),allowLocalPairing=false,pairingFile=process.env.GUANLAN_PAIRING_FILE,authorizeSession=()=>false,cloudWorkspace=null}={}){
@@ -45,7 +48,7 @@ export async function createSyncService({directory=path.resolve('data/personal-s
     try{return await run(method,input);}
     catch(error){
       if(!cloudWorkspace||error.status)throw error;
-      throw fail('无法访问 S3 工作区，请检查云端配置或稍后重试',503);
+      throw fail('无法访问云端工作区，请检查云端配置或稍后重试',503);
     }
   }
   async function handle(req,res,url){

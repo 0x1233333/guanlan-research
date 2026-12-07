@@ -1,6 +1,6 @@
 import {GetObjectCommand, PutObjectCommand, S3Client} from '@aws-sdk/client-s3';
 
-export const MAX_WORKSPACE_BYTES = 64 * 1024 * 1024;
+import {MAX_WORKSPACE_BYTES} from './prototype/sync-protocol.js';
 
 export function s3WorkspaceFromEnv(env = process.env) {
   if (!env.GUANLAN_SYNC_S3_BUCKET) return null;

@@ -1,4 +1,5 @@
 export const SYNC_VERSION=1;
+export const MAX_WORKSPACE_BYTES=64*1024*1024;
 export const stableJSON=value=>JSON.stringify(value,(_key,item)=>_key==='_analysisScope'?undefined:item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
 export const clone=value=>structuredClone(value);
 export function validEntity(entity){

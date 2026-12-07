@@ -11229,6 +11229,7 @@ ${final.result.text}`, "ok");
 
   // prototype/sync-protocol.js
   var SYNC_VERSION = 1;
+  var MAX_WORKSPACE_BYTES = 64 * 1024 * 1024;
   var stableJSON = (value) => JSON.stringify(value, (_key, item) => _key === "_analysisScope" ? void 0 : item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map((key2) => [key2, item[key2]])) : item);
   var clone = (value) => structuredClone(value);
   function validEntity(entity) {
